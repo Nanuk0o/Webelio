@@ -68,9 +68,9 @@ function redo() {
 // új, üres projekt (névvel)
 function newP() {
     const n = prompt('Az új projekt neve (a jelenlegi projekt bezárul, előtte mentsd!):', 'Új projekt');
-    if (!n) return;
+    if (!n || !n.trim()) return;
     const d = { id: uid(), type: 'class', name: 'Osztálydiagram', nodes: [], edges: [] };
-    S = { name: n, els: {}, rels: {}, ds: [d] };
+    S = { name: n.trim(), els: {}, rels: {}, ds: [d] };
     cur = d.id;
     hist = [];
     fut = [];
@@ -78,15 +78,16 @@ function newP() {
     lastCur = null;
     refresh();
 }
+
 // új diagram
 function newD(t, n) {
     t = typeof t === 'string' ? t : $('nt').value;
     n = n || prompt('Diagram neve:', 'Új diagram');
-    if (!n) {
+    if (!n || !n.trim()) {
         return;
     }
     commit(() => {
-        const d = { id: uid(), type: t, name: n, nodes: [], edges: [] };
+        const d = { id: uid(), type: t, name: n.trim(), nodes: [], edges: [] };
         S.ds.push(d);
         cur = d.id;
     });
@@ -107,9 +108,10 @@ $('fi').onchange = e => {
         e.target.value = '';
         try {
             const o = JSON.parse(t);
-            if (!o.els || !o.ds) {
+            if (!o || typeof o.els !== 'object' || !Array.isArray(o.ds) || !o.ds.length) {
                 throw 0;
             }
+            o.rels = o.rels || {};
             hist.push(JSON.stringify(S));
             S = o;
             lastCur = null;
@@ -126,6 +128,7 @@ $('fi').onchange = e => {
 function zm(k) {
     zoomAt(cw.clientWidth / 2, cw.clientHeight / 2, 1 + k);
 }
+
 // Del: elrejtés a diagramról (a modellben marad)
 function mask() {
     if (!sel) {
@@ -172,7 +175,7 @@ function ren() {
     const k = S.els[sel] ? 'n' : 'l';
     const v = prompt('Új név / címke:', o[k] || '');
     if (v !== null) {
-        commit(() => o[k] = v);
+        commit(() => o[k] = v.trim());
     }
 }
 
@@ -194,6 +197,7 @@ function addEl(t, x, y, extra) {
         sel = id;
     });
 }
+
 // új kapcsolat létrehozása (szekvenciadiagramon az üzenet y pozíciót kap)
 function addRel(t, a, b) {
     commit(() => {
@@ -234,13 +238,13 @@ function rot() {
 // projekt átnevezése
 function renP() {
     const v = prompt('A projekt új neve:', S.name);
-    if (v) commit(() => { S.name = v; });
+    if (v && v.trim()) commit(() => { S.name = v.trim(); });
 }
 
 // diagram átnevezése (alapból az aktuálisé)
 function renD(id) {
     const d = S.ds.find(q => q.id === id) || cd(), v = prompt('A diagram új neve:', d.name);
-    if (v) commit(() => { d.name = v; });
+    if (v && v.trim()) commit(() => { d.name = v.trim(); });
 }
 
 // diagram törlése (a modellelemek megmaradnak a modellben)

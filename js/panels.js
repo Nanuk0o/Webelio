@@ -4,6 +4,7 @@
 
 let avOpen = false; // a „Hozzáadható elemek” lista nyitva van-e
 let lastCur; // az utoljára megjelenített diagram (váltáskor illesztjük a nézetet)
+let propSnap = null; // tulajdonságpanel szerkesztés előtti undo-pillanatkép
 
 // eszközpaletta az aktuális diagramtípushoz
 function pal() {
@@ -34,10 +35,14 @@ function tree() {
         + '<b>Modellelemek</b>';
     for (const t in by) h += `<div class="g">${L[t]}</div>` + by[t].map(e => `<div class="it ${sel === e.id ? 'on' : ''}" data-id="${e.id}">${esc(nm(e))}</div>`).join('');
     h += '<b>Kapcsolatok</b>' + d.edges.map(x => S.rels[x.ref]).filter(Boolean).map(r => `<div class="it ${sel === r.id ? 'on' : ''}" data-id="${r.id}">${esc(nm(S.els[r.a]))} ${L[r.t]} ${esc(nm(S.els[r.b]))}</div>`).join('');
-    const av = Object.values(S.els).filter(e => !inD.has(e.id) && (DT[d.type].n.includes(e.t) || (d.type === 'sequence' && e.t === 'Class')));
-    if (av.length) h += `<details ${avOpen ? 'open' : ''} ontoggle="avOpen = this.open"><summary>Hozzáadható elemek (húzd a vászonra)</summary>` + av.map(e => `<div class="it" draggable="true" data-id="${e.id}">${esc(nm(e))} <i>(${L[e.t]})</i></div>`).join('') + '</details>';
+    const av = Object.values(S.els).filter(e => !inD.has(e.id));
+    if (av.length) h += `<details ${avOpen ? 'open' : ''} ontoggle="avOpen = this.open"><summary>Másik diagramról / rejtett (${av.length})</summary>` + av.map(e => {
+        const canDrop = DT[d.type].n.includes(e.t) || (d.type === 'sequence' && e.t === 'Class');
+        return `<div class="it ${sel === e.id ? 'on' : ''}" ${canDrop ? 'draggable="true"' : ''} data-id="${e.id}" title="${canDrop ? 'Húzd a vászonra, vagy kattints a kijelöléshez' : 'Kattints a kijelöléshez'}">${esc(nm(e))} <i>(${L[e.t]})</i></div>`;
+    }).join('') + '</details>';
     $('ex').innerHTML = h;
 }
+
 // kijelölés / diagramváltás a fából
 $('ex').onclick = e => {
     const i = e.target.closest('.it');
@@ -47,7 +52,7 @@ $('ex').onclick = e => {
     if (i.dataset.d) {
         cur = i.dataset.d;
     }
-    else {
+    else if (i.dataset.id) {
         sel = i.dataset.id;
     }
     refresh();
@@ -56,15 +61,17 @@ $('ex').onclick = e => {
 // húzás a fából
 $('ex').ondragstart = e => {
     const i = e.target.closest('[data-id]');
-    if (i) {
+    if (i && i.draggable) {
         e.dataTransfer.setData('text/plain', i.dataset.id);
     }
 };
 
 // tulajdonságszerkesztő
 function props() {
+    const d = cd();
     const e = S.els[sel];
     const r = S.rels[sel];
+    const onDiag = e ? d.nodes.some(n => n.ref === e.id) : r ? d.edges.some(x => x.ref === r.id) : false;
     let h = '';
     const I = (o, k, l) => `<label>${l}<input data-o="${o.id}" data-k="${k}" value="${esc(o[k] || '')}"></label>`;
     const A = (o, k, l) => `<label>${l}<textarea data-o="${o.id}" data-k="${k}">${esc(o[k] || '')}</textarea></label>`;
@@ -82,14 +89,14 @@ function props() {
         if (e.t === 'State' || e.t === 'CState') {
             h += A(e, 'at', 'Belső tevékenységek (entry / do / exit)');
         }
-        if (e.t === 'Lifeline') {
+        if (e.t === 'Lifeline' || (d.type === 'sequence' && e.t === 'Actor')) {
             h += `<label>Típus (osztály)<select data-o="${e.id}" data-k="tr"><option value="">–</option>${Object.values(S.els).filter(c => c.t === 'Class').map(c => `<option value="${c.id}" ${e.tr === c.id ? 'selected' : ''}>${esc(c.n)}</option>`).join('')}</select></label>`;
         }
         if (e.t === 'Fragment') {
-        h += `<label>Operátor<select data-o="${e.id}" data-k="op">${['alt', 'opt', 'loop', 'par', 'break', 'ref', 'neg', 'critical'].map(o => `<option ${e.op === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>` + I(e, 'g', 'Guard feltétel');
-        if (e.op === 'alt' || e.op === 'par') h += I(e, 'g2', 'Második operandus guard') + I(e, 'sp', 'Elválasztó helye (%)');
-    }
-    if (e.t === 'Fork') h += '<button onclick="rot()">Forgatás (vízszintes ↔ függőleges)</button>';
+            h += `<label>Operátor<select data-o="${e.id}" data-k="op">${['alt', 'opt', 'loop', 'par', 'break', 'ref', 'neg', 'critical'].map(o => `<option ${e.op === o ? 'selected' : ''}>${o}</option>`).join('')}</select></label>` + I(e, 'g', 'Guard feltétel');
+            if (e.op === 'alt' || e.op === 'par') h += I(e, 'g2', 'Második operandus guard') + I(e, 'sp', 'Elválasztó helye (%)');
+        }
+        if (e.t === 'Fork' && onDiag) h += '<button onclick="rot()">Forgatás (vízszintes ↔ függőleges)</button>';
     }
     else if (r) {
         h = `<b>${L[r.t]}</b>`;
@@ -103,16 +110,47 @@ function props() {
     else {
         h = '<i>Jelölj ki egy elemet vagy kapcsolatot.<br><br>Del: elrejtés a diagramról<br>Shift+Del: törlés a modellből<br>F2 / dupla kattintás: átnevezés<br>Ctrl+Z / Ctrl+Y: undo / redo</i>';
     }
-    if (e || r) h += '<hr><button onclick="mask()">Elrejtés a diagramról (Del)</button> <button onclick="del()">Törlés a modellből (Shift+Del)</button>';
+    if (e || r) {
+        h += '<hr>' + (onDiag ? '<button onclick="mask()">Elrejtés a diagramról (Del)</button> ' : '') + '<button onclick="del()">Törlés a modellből (Shift+Del)</button>';
+    }
     $('pr').innerHTML = h;
 }
 
-// tulajdonság módosítása
+// tulajdonság szerkesztés kezdete (undo pillanatkép mentése)
+$('pr').onfocusin = ev => {
+    if (ev.target.dataset && ev.target.dataset.o && !propSnap) {
+        propSnap = JSON.stringify(S);
+    }
+};
+
+// azonnali frissítés gépelés közben (hogy Mentés / PNG előtt ne vesszen el a változtatás)
+$('pr').oninput = ev => {
+    const i = ev.target;
+    if (i.type === 'checkbox' || i.tagName === 'SELECT') return;
+    const o = S.els[i.dataset.o] || S.rels[i.dataset.o];
+    if (o) {
+        o[i.dataset.k] = i.value;
+        cw.innerHTML = svgMarkup();
+        tree();
+        audit();
+    }
+};
+
+// tulajdonság módosításának véglegesítése (checkbox, select vagy fókuszvesztés)
 $('pr').onchange = ev => {
     const i = ev.target;
     const o = S.els[i.dataset.o] || S.rels[i.dataset.o];
-    if (o) {
+    if (!o) return;
+    if (i.type === 'checkbox' || i.tagName === 'SELECT') {
         commit(() => o[i.dataset.k] = i.type === 'checkbox' ? i.checked : i.value);
+        propSnap = null;
+    } else if (propSnap) {
+        if (propSnap !== JSON.stringify(S)) {
+            hist.push(propSnap);
+            fut = [];
+        }
+        propSnap = null;
+        refresh();
     }
 };
 
@@ -131,6 +169,7 @@ function audit() {
     });
     $('au').innerHTML = '<b>Modell audit (' + esc(d.name) + ')</b> – ' + (m.length ? m.length + ' észrevétel' : 'nincs hiba') + m.map(x => `<div class="${x[0]}">${x[0] === 'e' ? '✖' : '⚠'} ${esc(x[1])}</div>`).join('');
 }
+
 // minden panel újrarajzolása (az állapotsor és a kijelölés is itt frissül)
 function refresh() {
     fix();
@@ -148,6 +187,7 @@ function refresh() {
     audit();
     $('st').textContent = pend ? 'Válaszd ki a cél elemet…' : tool ? (DT[cd().type].n.includes(tool) ? 'Kattints a vászonra az elhelyezéshez' : 'Kattints a forrás elemre') : '';
 }
+
 // diagramváltás füllel
 $('tabs').onclick = e => {
     const t = e.target.closest('[data-d]');

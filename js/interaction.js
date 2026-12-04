@@ -85,7 +85,7 @@ document.onmousemove = ev => {
         return;
     }
     if (!drag) return;
-    const [px, py] = pos(ev);
+    const [px, py] = pos(ev), d = cd();
     if (drag.lr) {
         drag.lr.lo = drag.lr.lo || {};
         drag.lr.lo[drag.k] = [drag.o0[0] + px - drag.sx, drag.o0[1] + py - drag.sy];
@@ -109,6 +109,12 @@ document.onmousemove = ev => {
             n.x = nx;
             n.y = ny;
             drag.kids.forEach(([k, dx, dy]) => { k.x = nx + dx; k.y = ny + dy; });
+            if (d.type === 'sequence') {
+                d.edges.forEach(x => {
+                    const r = S.rels[x.ref];
+                    if (r && r.t === 'Create' && r.b === n.ref) r.y = ny + 17;
+                });
+            }
             cw.innerHTML = svgMarkup();
         }
     }

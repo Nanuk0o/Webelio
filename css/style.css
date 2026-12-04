@@ -226,7 +226,7 @@ button:hover,.on {
   cursor:move;
 }
 
-.nd.sel rect,.nd.sel ellipse,.nd.sel polygon {
+.nd.sel rect,.nd.sel ellipse,.nd.sel polygon,.nd.sel circle,.nd.sel path {
   stroke:var(--ac);
   stroke-width:2.4;
 }
@@ -243,4 +243,3 @@ button:hover,.on {
 .w {
   color:#c80;
 }
-

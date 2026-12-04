@@ -42,14 +42,13 @@ function shape(n, d) {
     const t = e.t;
     const x = n.x;
     const y = n.y;
-    const N = esc(e.n || '');
     const cx = x + w / 2;
     const cy = y + h / 2;
     let g = '';
     if (d.type === 'sequence') {
         const tp = e.tr && S.els[e.tr] ? ' : ' + S.els[e.tr].n : '';
         if (t === 'Actor') {
-            g = actor(x, y, e.n) + `<line x1="${cx}" y1="${y + h}" x2="${cx}" y2="${lifeEnd(n, d)}" ${LN} stroke-dasharray="5 4"/>`;
+            g = actor(x, y, (e.n || '') + tp) + `<line x1="${cx}" y1="${y + h}" x2="${cx}" y2="${lifeEnd(n, d)}" ${LN} stroke-dasharray="5 4"/>`;
         }
         else {
             g = `<line x1="${cx}" y1="${y + h}" x2="${cx}" y2="${lifeEnd(n, d)}" ${LN} stroke-dasharray="5 4"/><rect x="${x}" y="${y}" width="${w}" height="${h}" ${SH}/>` + T(cx, cy + 4, (e.n || '') + tp);
@@ -134,10 +133,17 @@ function edge(x, i, d, R) {
             my = y - 5;
         }
     } else if (a === b) {
-        const w = dim(a)[0], x1 = a.x + w * 0.3, x2 = a.x + w * 0.7;
-        pts = [[x1, a.y], [x1, a.y - 30], [x2, a.y - 30], [x2, a.y]];
-        mx = (x1 + x2) / 2;
-        my = a.y - 34;
+        const [w, h] = dim(a);
+        if (CT.has(S.els[a.ref].t)) {
+            pts = [[a.x + w, a.y + 34], [a.x + w + 28, a.y + 34], [a.x + w + 28, a.y + Math.min(74, h - 10)], [a.x + w, a.y + Math.min(74, h - 10)]];
+            mx = a.x + w + 34 + lab.length * 3;
+            my = a.y + 56;
+        } else {
+            const x1 = a.x + w * 0.3, x2 = a.x + w * 0.7;
+            pts = [[x1, a.y], [x1, a.y - 30], [x2, a.y - 30], [x2, a.y]];
+            mx = (x1 + x2) / 2;
+            my = a.y - 34;
+        }
     } else {
         pts = R[r.id];
         if (!pts) return '';
@@ -154,6 +160,7 @@ function edge(x, i, d, R) {
     const p = 'M' + pts.map(q => q.join(',')).join('L');
     return `<g class="ed${sel === r.id ? ' sel' : ''}" data-e="${r.id}"><path d="${p}" ${LN} ${st.d ? 'stroke-dasharray="6 4"' : ''} ${st.e ? `marker-end="url(#${st.e})"` : ''} ${st.s ? `marker-start="url(#${st.s})"` : ''}/><path d="${p}" fill="none" stroke="transparent" stroke-width="12"/>` + (lab ? LB('l', [mx, my], lab) : '') + m1 + m2 + '</g>';
 }
+
 // nyílhegy-marker generátor
 const M = (id, w, rx, path, f) => `<marker id="${id}" viewBox="0 0 ${w} 10" markerWidth="${w}" markerHeight="10" markerUnits="userSpaceOnUse" refX="${rx}" refY="5" orient="auto-start-reverse"><path d="${path}" fill="${f}" stroke="var(--tx)" stroke-width="1.4"/></marker>`;
 
@@ -201,16 +208,19 @@ function shapeExt(n, d) {
     return `<g class="nd${sel === e.id ? ' sel' : ''}" data-n="${n.id}">${g}${hd}</g>`;
 }
 
-// ortogonális élvezetés: oldalválasztás, kapcsolódási pontok egyenletes elosztása oldalanként
+// ortogonális élvezetés: oldalválasztás, kapcsolódási pontok egyenletes elosztása oldalanként (párhuzamos élek eltolásával)
 function routes(d) {
-    const info = [], groups = {};
+    const info = [], groups = {}, pairs = {};
     d.edges.forEach(x => {
         const r = S.rels[x.ref], a = nd(r.a), b = nd(r.b);
         if (!a || !b || a === b) return;
         const [ax, ay, aw, ah] = ctr(a), [bx, by, bw, bh] = ctr(b), dx = bx - ax, dy = by - ay;
         const h = Math.abs(dx) - (aw + bw) / 2 >= Math.abs(dy) - (ah + bh) / 2;
         const sa = h ? (dx > 0 ? 'R' : 'L') : (dy > 0 ? 'B' : 'T'), sb = { R: 'L', L: 'R', B: 'T', T: 'B' }[sa];
-        const it = { id: r.id, h };
+        const pk = [a.id, b.id].sort().join(':');
+        const list = (pairs[pk] = pairs[pk] || []);
+        const it = { id: r.id, h, idx: list.length, list };
+        list.push(it);
         info.push(it);
         [[a, sa, b, 'pa'], [b, sb, a, 'pb']].forEach(([n, s, o, f]) => {
             (groups[n.id + s] = groups[n.id + s] || []).push({ it, f, n, s, key: s === 'R' || s === 'L' ? ctr(o)[1] : ctr(o)[0] });
@@ -222,10 +232,10 @@ function routes(d) {
     });
     const R = {};
     info.forEach(it => {
-        const p = it.pa, q = it.pb;
+        const p = it.pa, q = it.pb, off = (it.idx - (it.list.length - 1) / 2) * 14;
         let pts;
-        if (it.h) { const mx = (p[0] + q[0]) / 2; pts = [p, [mx, p[1]], [mx, q[1]], q]; }
-        else { const my = (p[1] + q[1]) / 2; pts = [p, [p[0], my], [q[0], my], q]; }
+        if (it.h) { const mx = (p[0] + q[0]) / 2 + off; pts = [p, [mx, p[1]], [mx, q[1]], q]; }
+        else { const my = (p[1] + q[1]) / 2 + off; pts = [p, [p[0], my], [q[0], my], q]; }
         R[it.id] = pts.filter((u, i) => !i || u[0] !== pts[i - 1][0] || u[1] !== pts[i - 1][1]);
     });
     return R;
