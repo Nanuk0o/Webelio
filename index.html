@@ -1,156 +1,35 @@
 <!DOCTYPE html>
-<html lang="hu"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>MiniModelio – UML modellező</title>
-<style>
-:root{--bg:#eef0f3;--pn:#fff;--tx:#1b1f24;--bd:#c9ced5;--ac:#2f6fdb;--nd:#fff;--sel:#e3edff;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
-@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14171b;--pn:#1e2227;--tx:#e6e8eb;--bd:#3a4048;--ac:#6ea0ff;--nd:#262b32;--sel:#2a3a55}}
-:root[data-theme="dark"]{--bg:#14171b;--pn:#1e2227;--tx:#e6e8eb;--bd:#3a4048;--ac:#6ea0ff;--nd:#262b32;--sel:#2a3a55}
-html,body{height:100%;margin:0}body{background:var(--bg);color:var(--tx);font:13px/1.35 "Segoe UI",Ubuntu,Arial,sans-serif}
-#app{height:100%;display:grid;grid-template:auto 1fr 96px/210px 1fr 230px;grid-template-areas:"tb tb tb" "ex mn pr" "au au au";gap:1px;background:var(--bd)}
-#app>*{background:var(--pn);min-width:0;min-height:0}
-#tb{grid-area:tb;display:flex;gap:4px;flex-wrap:wrap;padding:5px;align-items:center}
-#ex{grid-area:ex;overflow:auto;padding:6px}#pr{grid-area:pr;overflow:auto;padding:8px}#au{grid-area:au;overflow:auto;padding:6px;font-size:12px}
-main{grid-area:mn;display:flex;flex-direction:column}#tabs{display:flex;gap:2px;flex-wrap:wrap;padding:4px 4px 0;background:var(--bg)}
-.tab{padding:4px 10px;border:1px solid var(--bd);border-bottom:0;border-radius:5px 5px 0 0;cursor:pointer;background:var(--bg)}.tab.on{background:var(--pn);font-weight:600}
-#mid{flex:1;display:flex;min-height:0}#pal{width:112px;overflow:auto;padding:5px;border-right:1px solid var(--bd)}#cw{flex:1;overflow:auto;background:var(--bg)}#st{padding:3px 8px;font-size:12px;border-top:1px solid var(--bd);min-height:18px}
-button,select,input,textarea{font:inherit;color:var(--tx);background:var(--pn);border:1px solid var(--bd);border-radius:4px;padding:3px 7px}button{cursor:pointer}button:hover,.on{background:var(--sel)}
-#pal button{display:block;width:100%;margin-bottom:3px;text-align:left}#pal h4,#ex b{display:block;margin:6px 0 3px;font-size:11px;text-transform:uppercase;opacity:.7}
-.it{padding:2px 6px;cursor:pointer;border-radius:3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}.it:hover{background:var(--bg)}.it.on{background:var(--sel)}.g{font-size:11px;opacity:.6;margin:4px 0 0}
-#pr label{display:block;margin-bottom:7px;font-size:11px;opacity:.95}#pr input:not([type=checkbox]),#pr textarea,#pr select{display:block;width:100%;box-sizing:border-box;margin-top:2px}#pr textarea{min-height:64px;resize:vertical}
-.nd{cursor:move}.nd.sel rect,.nd.sel ellipse,.nd.sel polygon{stroke:var(--ac);stroke-width:2.4}.ed.sel>path:first-child{stroke:var(--ac);stroke-width:2.4}
-.e{color:#d33}.w{color:#c80}
-</style></head><body>
+<html lang="hu">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+  <title>MiniModelio – UML modellező</title>
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body>
 <div id="app">
 <header id="tb">
 <button onclick="newP()">Új</button><button onclick="save()">Mentés</button><button onclick="$('fi').click()">Betöltés</button><input id="fi" type="file" accept=".json" hidden>
-<button onclick="undo()">↶</button><button onclick="redo()">↷</button><button onclick="zm(.1)">＋</button><button onclick="zm(-.1)">－</button>
+<button onclick="undo()">↶</button><button onclick="redo()">↷</button><button onclick="zm(.1)">＋</button><button onclick="zm(-.1)">－</button><button onclick="fit();refresh()">Illesztés</button>
 <label><input type="checkbox" id="gr" checked onchange="refresh()"> Rács</label>
-<button onclick="dl(svgStr(),'diagram.svg','image/svg+xml')">SVG</button><button onclick="png()">PNG</button><button onclick="dl(xmi(),'modell.xmi','application/xml')">XMI</button>
-<span style="flex:1"></span><select id="nt"><option value="class">Osztály</option><option value="usecase">Használati eset</option><option value="sequence">Szekvencia</option><option value="activity">Aktivitás</option><option value="state">Állapotgép</option></select><button onclick="newD()">Új diagram</button>
+<button onclick="png()">PNG képernyőkép</button>
+<span style="flex:1"></span><select id="nt"><option value="class">Osztály</option><option value="usecase">Használati eset</option><option value="sequence">Szekvencia</option><option value="activity">Aktivitás</option><option value="state">Állapotgép</option></select><button onclick="newD()">Új diagram</button><button onclick="renD()">Diagram átnevezése</button><button onclick="delD()">Diagram törlése</button><button onclick="renP()">Projekt átnevezése</button>
 </header>
 <aside id="ex"></aside>
 <main><div id="tabs"></div><div id="mid"><div id="pal"></div><div id="cw"></div></div><div id="st"></div></main>
 <aside id="pr"></aside>
 <footer id="au"></footer>
 </div>
-<script>
-const $=i=>document.getElementById(i),uid=()=>'i'+Math.random().toString(36).slice(2,9),ln=s=>(s||'').split('\n').filter(Boolean);
-const esc=s=>String(s??'').replace(/[&<>"]/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]));
-const L={Class:'Osztály',Interface:'Interfész',Enum:'Felsorolás',Note:'Jegyzet',Actor:'Szereplő',UseCase:'Használati eset',System:'Rendszerhatár',Lifeline:'Életvonal',Initial:'Kezdőpont',Action:'Tevékenység',Decision:'Elágazás/Merge',Fork:'Fork/Join',Final:'Végpont',FlowFinal:'Ág vége',Object:'Objektum',State:'Állapot',Choice:'Choice',Association:'Asszociáció',Aggregation:'Aggregáció',Composition:'Kompozíció',Generalization:'Öröklődés',Realization:'Megvalósítás',Dependency:'Függőség',Include:'Include',Extend:'Extend',Sync:'Szinkron hívás',Async:'Aszinkron hívás',Reply:'Válasz',Create:'Create',Self:'Önhívás',Flow:'Vezérlés',Transition:'Átmenet'};
-const DT={class:{n:['Class','Interface','Enum','Note'],r:['Association','Aggregation','Composition','Generalization','Realization','Dependency']},usecase:{n:['Actor','UseCase','System'],r:['Association','Include','Extend','Generalization']},sequence:{n:['Lifeline','Actor'],r:['Sync','Async','Reply','Create','Self']},activity:{n:['Initial','Action','Decision','Fork','Final','FlowFinal','Object'],r:['Flow']},state:{n:['Initial','State','Choice','Final'],r:['Transition']}};
-const SZ={Initial:[24,24],Final:[30,30],FlowFinal:[30,30],Decision:[44,44],Choice:[40,40],Fork:[120,8],Action:[130,44],State:[150,64],Object:[100,40],Actor:[50,84],UseCase:[140,58],System:[340,280],Lifeline:[120,34],Note:[130,60],Class:[170,0],Interface:[170,0],Enum:[170,0]};
-const NN=new Set(['Initial','Final','FlowFinal','Fork','Choice','Decision']),CL=new Set(['Class','Interface','Enum']);
-const ES={Association:{},Aggregation:{s:'dia'},Composition:{s:'diaf'},Generalization:{e:'tri'},Realization:{e:'tri',d:1},Dependency:{e:'open',d:1},Include:{e:'open',d:1,st:'include'},Extend:{e:'open',d:1,st:'extend'},Sync:{e:'trif'},Async:{e:'open'},Reply:{e:'open',d:1},Create:{e:'open',d:1,st:'create'},Self:{e:'trif'},Flow:{e:'open'},Transition:{e:'open'}};
-let S,cur,hist=[],fut=[],tool=null,pend=null,sel=null,zoom=1,drag=null;
-const cd=()=>S.ds.find(d=>d.id===cur),nd=r=>cd().nodes.find(n=>n.ref===r);
-function SY(s,d,f){for(const r of Object.values(s.rels))if(f(r)&&DT[d.type].r.includes(r.t)&&d.nodes.some(n=>n.ref===r.a)&&d.nodes.some(n=>n.ref===r.b)&&!d.edges.some(x=>x.ref===r.id))d.edges.push({ref:r.id})}
-function sample(){const s={name:'Webshop',els:{},rels:{},ds:[]},E=(t,n,x)=>{const id=uid();s.els[id]=Object.assign({id,t,n},x);return id},R=(t,a,b,x)=>{const id=uid();s.rels[id]=Object.assign({id,t,a,b,l:''},x);return id},
-D=(t,n,a)=>{const d={id:uid(),type:t,name:n,nodes:[],edges:[]};a.forEach(([r,x,y,w,h])=>d.nodes.push({id:uid(),ref:r,x,y,w:w||SZ[s.els[r].t][0],h:h||SZ[s.els[r].t][1]}));SY(s,d,()=>1);s.ds.push(d)};
-const cu=E('Class','Customer',{at:'-name: String\n-email: String',op:'+placeOrder(): Order'}),pc=E('Class','PremiumCustomer',{at:'-discount: int'}),or=E('Class','Order',{at:'-date: Date\n-status: OrderStatus',op:'+total(): Money'}),oi=E('Class','OrderItem',{at:'-qty: int'}),pr=E('Class','Product',{at:'-name: String\n-price: Money'}),os=E('Enum','OrderStatus',{at:'NEW\nPAID\nSHIPPED'}),pay=E('Interface','Payment',{op:'+pay(a: Money): bool'}),cp=E('Class','CardPayment',{op:'+pay(a: Money): bool'});
-R('Generalization',pc,cu);R('Association',cu,or,{ma:'1',mb:'0..*',l:'rendel'});R('Composition',or,oi,{ma:'1',mb:'1..*'});R('Association',oi,pr,{ma:'*',mb:'1'});R('Dependency',or,os);R('Realization',cp,pay);R('Association',or,pay,{ma:'*',mb:'1'});
-D('class','Osztálydiagram',[[cu,40,40],[pc,40,230],[or,330,40],[oi,330,230,170],[pr,40,380],[os,620,40],[pay,620,230],[cp,620,380]]);
-const v=E('Actor','Vásárló'),ad=E('Actor','Admin'),sy=E('System','Webshop'),u1=E('UseCase','Böngészés'),u2=E('UseCase','Rendelés'),u3=E('UseCase','Fizetés'),u4=E('UseCase','Kupon használata'),u5=E('UseCase','Termékkezelés');
-R('Association',v,u1);R('Association',v,u2);R('Include',u2,u3);R('Extend',u4,u2);R('Association',ad,u5);
-D('usecase','Használati eset diagram',[[sy,200,20],[v,40,120],[ad,40,330],[u1,300,60],[u2,300,160],[u3,480,260],[u4,300,260],[u5,300,380]]);
-const l1=E('Actor','vásárló'),l2=E('Lifeline','kosár'),l3=E('Lifeline','rendelés',{tr:or});
-R('Sync',l1,l2,{l:'kosárba(termék)'});R('Create',l2,l3);R('Sync',l1,l3,{l:'total()'});R('Reply',l3,l1,{l:'összeg'});
-D('sequence','Szekvenciadiagram',[[l1,60,20],[l2,280,40],[l3,520,170]]);
-const a0=E('Initial',''),a1=E('Action','Kosár feltöltése'),a2=E('Decision',''),a3=E('Action','Fizetés'),a4=E('Fork',''),a5=E('Action','Csomagolás'),a6=E('Action','Számlázás'),a7=E('Fork',''),a8=E('Final',''),a9=E('Action','Hibaüzenet'),a10=E('FlowFinal','');
-R('Flow',a0,a1);R('Flow',a1,a2);R('Flow',a2,a3,{l:'[van készlet]'});R('Flow',a2,a9,{l:'[nincs készlet]'});R('Flow',a9,a10);R('Flow',a3,a4);R('Flow',a4,a5);R('Flow',a4,a6);R('Flow',a5,a7);R('Flow',a6,a7);R('Flow',a7,a8);
-D('activity','Aktivitásdiagram',[[a0,60,20],[a1,20,80],[a2,55,170],[a3,20,270],[a9,240,175],[a10,285,280],[a4,20,360,140],[a5,0,420],[a6,150,420],[a7,20,500,140],[a8,67,540]]);
-const s0=E('Initial',''),s1=E('State','Új',{at:'entry / létrehozás()'}),s2=E('State','Fizetve'),s3=E('State','Kiszállítva'),s4=E('Final','');
-R('Transition',s0,s1);R('Transition',s1,s2,{l:'fizetés [összeg>0] / számla()'});R('Transition',s2,s3,{l:'szállítás()'});R('Transition',s3,s4,{l:'átvétel'});R('Transition',s1,s1,{l:'termék hozzáadása'});
-D('state','Állapotgép (Rendelés)',[[s0,30,40],[s1,100,130],[s2,100,280],[s3,100,420],[s4,160,550]].map(a=>a));
-return s}
-function dim(n){const e=S.els[n.ref];if(CL.has(e.t)){const st=e.t==='Interface'||e.t==='Enum'||e.st;return[n.w,(st?38:24)+ln(e.at).length*16+10+(e.t==='Enum'?0:ln(e.op).length*16+10)]}return[n.w,n.h]}
-const ctr=n=>{const[w,h]=dim(n);return[n.x+w/2,n.y+h/2,w,h]};
-function clip(n,tx,ty){const[cx,cy,w,h]=ctr(n),dx=tx-cx,dy=ty-cy;if(!dx&&!dy)return[cx,cy];const k=Math.min(dx?w/2/Math.abs(dx):1e9,dy?h/2/Math.abs(dy):1e9);return[cx+dx*k,cy+dy*k]}
-const SH='fill="var(--nd)" stroke="var(--tx)" stroke-width="1.4"',LN='fill="none" stroke="var(--tx)" stroke-width="1.4"';
-const T=(x,y,s,x2='')=>`<text x="${x}" y="${y}" text-anchor="middle" ${x2}>${esc(s)}</text>`;
-function actor(x,y,N){const c=x+25;return`<circle cx="${c}" cy="${y+10}" r="8" ${SH}/><path d="M${c},${y+18}v26M${x+5},${y+28}h40M${c},${y+44}l-16,24M${c},${y+44}l16,24" ${LN}/>`+T(c,y+82,N)}
-function shape(n,d){const e=S.els[n.ref],[w,h]=dim(n),t=e.t,x=n.x,y=n.y,N=esc(e.n||''),cx=x+w/2,cy=y+h/2;let g='';
-if(d.type==='sequence'){const tp=e.tr&&S.els[e.tr]?' : '+S.els[e.tr].n:'';if(t==='Actor')g=actor(x,y,e.n)+`<line x1="${cx}" y1="${y+h}" x2="${cx}" y2="${y+440}" ${LN} stroke-dasharray="5 4"/>`;else g=`<line x1="${cx}" y1="${y+h}" x2="${cx}" y2="${y+440}" ${LN} stroke-dasharray="5 4"/><rect x="${x}" y="${y}" width="${w}" height="${h}" ${SH}/>`+T(cx,cy+4,(e.n||'')+tp)}
-else if(CL.has(t)){const st=t==='Interface'?'interface':t==='Enum'?'enumeration':e.st,hd=st?38:24;g=`<rect x="${x}" y="${y}" width="${w}" height="${h}" ${SH}/>`+(st?T(cx,y+15,'«'+st+'»'):'')+T(cx,y+(st?31:17),e.n||'',`font-weight="bold" ${e.ab?'font-style="italic"':''}`)+`<line x1="${x}" x2="${x+w}" y1="${y+hd}" y2="${y+hd}" ${LN}/>`;ln(e.at).forEach((l,i)=>g+=`<text x="${x+8}" y="${y+hd+16+i*16}">${esc(l)}</text>`);if(t!=='Enum'){const y2=y+hd+ln(e.at).length*16+10;g+=`<line x1="${x}" x2="${x+w}" y1="${y2}" y2="${y2}" ${LN}/>`;ln(e.op).forEach((l,i)=>g+=`<text x="${x+8}" y="${y2+16+i*16}">${esc(l)}</text>`)}}
-else if(t==='Note')g=`<polygon points="${x},${y} ${x+w-14},${y} ${x+w},${y+14} ${x+w},${y+h} ${x},${y+h}" ${SH}/>`+T(cx,cy+4,e.n);
-else if(t==='Actor')g=actor(x,y,e.n);
-else if(t==='UseCase')g=`<ellipse cx="${cx}" cy="${cy}" rx="${w/2}" ry="${h/2}" ${SH}/>`+T(cx,cy+4,e.n);
-else if(t==='System')g=`<rect x="${x}" y="${y}" width="${w}" height="${h}" ${SH} fill="none"/>`+T(cx,y+18,e.n,'font-weight="bold"');
-else if(t==='Initial')g=`<circle cx="${cx}" cy="${cy}" r="11" fill="var(--tx)" stroke="var(--tx)"/>`;
-else if(t==='Final')g=`<circle cx="${cx}" cy="${cy}" r="14" ${SH}/><circle cx="${cx}" cy="${cy}" r="8" fill="var(--tx)" stroke="var(--tx)"/>`;
-else if(t==='FlowFinal')g=`<circle cx="${cx}" cy="${cy}" r="14" ${SH}/><path d="M${cx-8},${cy-8}l16,16M${cx+8},${cy-8}l-16,16" ${LN}/>`;
-else if(t==='Decision'||t==='Choice')g=`<polygon points="${cx},${y} ${x+w},${cy} ${cx},${y+h} ${x},${cy}" ${SH}/>`;
-else if(t==='Fork')g=`<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="var(--tx)" stroke="var(--tx)"/>`;
-else if(t==='Action'||t==='State'){g=`<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" ${SH}/>`;const il=ln(e.at);g+=T(cx,t==='State'&&il.length?y+17:cy+4,e.n);if(t==='State'&&il.length){g+=`<line x1="${x}" x2="${x+w}" y1="${y+24}" y2="${y+24}" ${LN}/>`;il.forEach((l,i)=>g+=`<text x="${x+8}" y="${y+40+i*14}" font-size="11">${esc(l)}</text>`)}}
-else g=`<rect x="${x}" y="${y}" width="${w}" height="${h}" ${SH}/>`+T(cx,cy+4,e.n);
-return`<g class="nd${sel===e.id?' sel':''}" data-n="${n.id}">${g}</g>`}
-function edge(x,i,d){const r=S.rels[x.ref],st=ES[r.t]||{},a=nd(r.a),b=nd(r.b);if(!a||!b)return'';let p,mx,my,m1='',m2='';
-if(d.type==='sequence'){const ca=a.x+a.w/2,cb=b.x+b.w/2,y=130+i*44;if(a===b){p=`M${ca},${y}h38v22h-38`;mx=ca+42;my=y+14}else if(r.t==='Create'){const ty=b.y+17,tx=cb>ca?b.x:b.x+b.w;p=`M${ca},${ty}L${tx},${ty}`;mx=(ca+tx)/2;my=ty-5}else{p=`M${ca},${y}L${cb},${y}`;mx=(ca+cb)/2;my=y-5}}
-else if(a===b){const[,,w]=ctr(a),x1=a.x+w*.3,x2=a.x+w*.7;p=`M${x1},${a.y}C${x1},${a.y-45} ${x2},${a.y-45} ${x2},${a.y}`;mx=(x1+x2)/2;my=a.y-36}
-else{const ca=ctr(a),cb=ctr(b),[x1,y1]=clip(a,cb[0],cb[1]),[x2,y2]=clip(b,ca[0],ca[1]);p=`M${x1},${y1}L${x2},${y2}`;mx=(x1+x2)/2;my=(y1+y2)/2-5;const q=k=>[x1+(x2-x1)*k,y1+(y2-y1)*k-7];if(r.ma)m1=T(...q(.1),r.ma);if(r.mb)m2=T(...q(.9),r.mb)}
-const lab=(st.st?'«'+st.st+'» ':'')+(r.l||'');
-return`<g class="ed${sel===r.id?' sel':''}" data-e="${r.id}"><path d="${p}" ${LN} ${st.d?'stroke-dasharray="6 4"':''} ${st.e?`marker-end="url(#${st.e})"`:''} ${st.s?`marker-start="url(#${st.s})"`:''}/><path d="${p}" fill="none" stroke="transparent" stroke-width="12"/>`+(lab?T(mx,my,lab,'stroke="var(--pn)" stroke-width="3" paint-order="stroke"'):'')+m1+m2+'</g>'}
-const M=(id,w,rx,path,f)=>`<marker id="${id}" viewBox="0 0 ${w} 10" markerWidth="${w}" markerHeight="10" markerUnits="userSpaceOnUse" refX="${rx}" refY="5" orient="auto-start-reverse"><path d="${path}" fill="${f}" stroke="var(--tx)" stroke-width="1.4"/></marker>`;
-const DEFS='<defs>'+M('open',14,12,'M1,0L12,5L1,10','none')+M('tri',14,13,'M1,0L13,5L1,10z','var(--nd)')+M('trif',14,13,'M1,0L13,5L1,10z','var(--tx)')+M('dia',16,15,'M1,5L8,0L15,5L8,10z','var(--nd)')+M('diaf',16,15,'M1,5L8,0L15,5L8,10z','var(--tx)')+'<pattern id="gp" width="20" height="20" patternUnits="userSpaceOnUse"><circle cx="1" cy="1" r=".8" fill="var(--bd)"/></pattern></defs>';
-function svgMarkup(){const d=cd();let W=1400,H=900;d.nodes.forEach(n=>{W=Math.max(W,n.x+n.w+200);H=Math.max(H,n.y+dim(n)[1]+200)});
-const ns=[...d.nodes].sort((a,b)=>(S.els[b.ref].t==='System')-(S.els[a.ref].t==='System')),sq=[];
-return`<svg id="cv" xmlns="http://www.w3.org/2000/svg" width="${W*zoom}" height="${H*zoom}" viewBox="0 0 ${W} ${H}" font-family="Segoe UI,Ubuntu,Arial,sans-serif" font-size="12" fill="var(--tx)" stroke="none">${DEFS}<rect width="${W}" height="${H}" fill="${$('gr').checked?'url(#gp)':'var(--bg)'}" ${$('gr').checked?'':''}/>${ns.map(n=>shape(n,d)).join('')}${d.edges.map((x,i)=>edge(x,i,d)).join('')}</svg>`}
-function svgStr(){const z=zoom,s=sel;zoom=1;sel=null;const m=svgMarkup();zoom=z;sel=s;const cs=getComputedStyle(document.documentElement);return m.replace(/var\((--[\w-]+)\)/g,(_,k)=>cs.getPropertyValue(k).trim())}
-function dl(data,name,type){const a=document.createElement('a');a.href=data instanceof Blob?URL.createObjectURL(data):URL.createObjectURL(new Blob([data],{type}));a.download=name;a.click()}
-function png(){const s=svgStr(),im=new Image();im.onload=()=>{const c=document.createElement('canvas');c.width=im.width*2;c.height=im.height*2;const x=c.getContext('2d');x.scale(2,2);x.drawImage(im,0,0);c.toBlob(b=>dl(b,'diagram.png'))};im.src='data:image/svg+xml;charset=utf-8,'+encodeURIComponent(s)}
-function xmi(){const T={Class:'uml:Class',Interface:'uml:Interface',Enum:'uml:Enumeration',Actor:'uml:Actor',UseCase:'uml:UseCase',Lifeline:'uml:Lifeline',State:'uml:State',Action:'uml:OpaqueAction',Note:'uml:Comment'};
-return`<?xml version="1.0" encoding="UTF-8"?>\n<xmi:XMI xmi:version="2.5.1" xmlns:xmi="http://www.omg.org/spec/XMI/20131001" xmlns:uml="http://www.omg.org/spec/UML/20131001">\n<uml:Model xmi:id="m" name="${esc(S.name)}">\n`+Object.values(S.els).map(e=>`<packagedElement xmi:type="${T[e.t]||'uml:Class'}" xmi:id="${e.id}" name="${esc(e.n)}"/>`).join('\n')+'\n'+Object.values(S.rels).map(r=>r.t==='Generalization'?`<packagedElement xmi:type="uml:Generalization" xmi:id="${r.id}" specific="${r.a}" general="${r.b}"/>`:`<packagedElement xmi:type="uml:Dependency" xmi:id="${r.id}" name="${esc(r.t+(r.l?': '+r.l:''))}" client="${r.a}" supplier="${r.b}"/>`).join('\n')+'\n</uml:Model></xmi:XMI>'}
-/* ---- állapot, undo/redo ---- */
-function commit(f){const s=JSON.stringify(S);f();hist.push(s);fut=[];refresh()}
-function fix(){if(!S.ds.find(d=>d.id===cur))cur=S.ds[0]&&S.ds[0].id}
-function undo(){if(!hist.length)return;fut.push(JSON.stringify(S));S=JSON.parse(hist.pop());fix();refresh()}
-function redo(){if(!fut.length)return;hist.push(JSON.stringify(S));S=JSON.parse(fut.pop());fix();refresh()}
-function newP(){if(!confirm('Új, üres projekt?'))return;S={name:'Projekt',els:{},rels:{},ds:[]};hist=[];fut=[];newD('class','Osztálydiagram')}
-function newD(t,n){t=typeof t==='string'?t:$('nt').value;n=n||prompt('Diagram neve:','Új diagram');if(!n)return;commit(()=>{const d={id:uid(),type:t,name:n,nodes:[],edges:[]};S.ds.push(d);cur=d.id})}
-function save(){dl(JSON.stringify(S,null,1),'projekt.json','application/json')}
-$('fi').onchange=e=>{const f=e.target.files[0];if(!f)return;f.text().then(t=>{e.target.value='';try{const o=JSON.parse(t);if(!o.els||!o.ds)throw 0;hist.push(JSON.stringify(S));S=o;fix();refresh()}catch(x){alert('Érvénytelen projektfájl')}})};
-function zm(k){zoom=Math.min(2.5,Math.max(.4,zoom+k));refresh()}
-/* ---- törlés / átnevezés ---- */
-function mask(){if(!sel)return;commit(()=>{const d=cd();d.nodes=d.nodes.filter(n=>n.ref!==sel);d.edges=d.edges.filter(x=>x.ref!==sel&&S.rels[x.ref]&&nd(S.rels[x.ref].a)&&nd(S.rels[x.ref].b))})}
-function del(){if(!sel||!(S.els[sel]||S.rels[sel])||!confirm('Törlöd a teljes modellből (minden diagramról)?'))return;commit(()=>{if(S.els[sel]){delete S.els[sel];for(const r of Object.values(S.rels))if(r.a===sel||r.b===sel)delete S.rels[r.id]}else delete S.rels[sel];S.ds.forEach(d=>{d.nodes=d.nodes.filter(n=>S.els[n.ref]);d.edges=d.edges.filter(x=>S.rels[x.ref])});sel=null})}
-function ren(){const o=S.els[sel]||S.rels[sel];if(!o)return;const k=S.els[sel]?'n':'l',v=prompt('Új név / címke:',o[k]||'');if(v!==null)commit(()=>o[k]=v)}
-/* ---- vászon interakció ---- */
-const cw=$('cw'),pos=ev=>{const r=cw.firstChild.getBoundingClientRect();return[(ev.clientX-r.left)/zoom,(ev.clientY-r.top)/zoom]},sn=v=>$('gr').checked?Math.round(v/10)*10:Math.round(v);
-function addEl(t,x,y,extra){commit(()=>{const id=uid(),e=Object.assign({id,t,n:NN.has(t)?'':(t==='Note'?'Megjegyzés':L[t])},extra);S.els[id]=e;const d=cd();d.nodes.push({id:uid(),ref:id,x:sn(x),y:sn(y),w:SZ[t][0],h:SZ[t][1]});SY(S,d,r=>r.a===id||r.b===id);sel=id})}
-function addRel(t,a,b){commit(()=>{const id=uid();S.rels[id]={id,t,a,b,l:''};SY(S,cd(),r=>r.id===id);sel=id})}
-cw.onmousedown=ev=>{const g=ev.target.closest('[data-n]'),ge=ev.target.closest('[data-e]'),[px,py]=pos(ev),d=cd();
-if(tool&&d.type&&DT[d.type].n.includes(tool)){if(!g||tool==='Note'||0){addEl(tool,px,py);tool=null;refresh()}return}
-if(tool){if(!g)return;const n=d.nodes.find(q=>q.id===g.dataset.n);if(tool==='Self'){addRel('Self',n.ref,n.ref);tool=null}else if(!pend){pend=n.ref;$('st').textContent='Válaszd ki a cél elemet…'}else{addRel(tool,pend,n.ref);pend=null;tool=null}refresh();return}
-if(g){const n=d.nodes.find(q=>q.id===g.dataset.n);sel=n.ref;drag={n,ox:px-n.x,oy:py-n.y,snap:JSON.stringify(S),moved:0,kids:[]};if(S.els[n.ref].t==='System'){const[w,h]=dim(n);d.nodes.forEach(k=>{const c=ctr(k);if(k!==n&&c[0]>n.x&&c[0]<n.x+w&&c[1]>n.y&&c[1]<n.y+h)drag.kids.push([k,k.x-n.x,k.y-n.y])})}}else sel=ge?ge.dataset.e:null;refresh()};
-document.onmousemove=ev=>{if(!drag)return;const[px,py]=pos(ev),n=drag.n,nx=sn(px-drag.ox),ny=sn(py-drag.oy);if(nx!==n.x||ny!==n.y){drag.moved=1;n.x=nx;n.y=ny;drag.kids.forEach(([k,dx,dy])=>{k.x=nx+dx;k.y=ny+dy});cw.innerHTML=svgMarkup()}};
-document.onmouseup=()=>{if(!drag)return;if(drag.moved){hist.push(drag.snap);fut=[]}drag=null;refresh()};
-cw.ondblclick=()=>{if(sel)ren()};
-cw.ondragover=e=>e.preventDefault();
-cw.ondrop=ev=>{ev.preventDefault();const id=ev.dataTransfer.getData('text/plain'),e=S.els[id],d=cd();if(!e)return;const[px,py]=pos(ev);if(d.nodes.some(n=>n.ref===id))return;
-if(d.type==='sequence'&&e.t==='Class')return addEl('Lifeline',px,py,{n:e.n.toLowerCase(),tr:id});
-if(!DT[d.type].n.includes(e.t))return;commit(()=>{d.nodes.push({id:uid(),ref:id,x:sn(px),y:sn(py),w:SZ[e.t][0],h:SZ[e.t][1]});SY(S,d,r=>r.a===id||r.b===id)})};
-document.onkeydown=ev=>{if(/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName))return;const k=ev.key;
-if(ev.ctrlKey&&k.toLowerCase()==='z'){ev.preventDefault();undo()}else if(ev.ctrlKey&&k.toLowerCase()==='y'){ev.preventDefault();redo()}else if(k==='Delete')ev.shiftKey?del():mask();else if(k==='F2')ren();else if(k==='Escape'){tool=pend=null;refresh()}};
-/* ---- panelek ---- */
-function pal(){const d=cd();$('pal').innerHTML='<h4>Elemek</h4>'+DT[d.type].n.map(t=>`<button data-t="${t}" class="${tool===t?'on':''}">${L[t]}</button>`).join('')+'<h4>Kapcsolatok</h4>'+DT[d.type].r.map(t=>`<button data-t="${t}" class="${tool===t?'on':''}">${L[t]}</button>`).join('')}
-$('pal').onclick=e=>{const b=e.target.closest('[data-t]');if(!b)return;tool=tool===b.dataset.t?null:b.dataset.t;pend=null;refresh();$('st').textContent=tool?(DT[cd().type].n.includes(tool)?'Kattints a vászonra az elhelyezéshez':'Kattints a forrás elemre'):''};
-function tree(){const by={};Object.values(S.els).forEach(e=>(by[e.t]=by[e.t]||[]).push(e));let h='<b>'+esc(S.name)+' – diagramok</b>'+S.ds.map(d=>`<div class="it ${d.id===cur?'on':''}" data-d="${d.id}">▦ ${esc(d.name)}</div>`).join('')+'<b>Modellelemek (húzd a diagramra)</b>';
-for(const t in by)h+=`<div class="g">${L[t]}</div>`+by[t].map(e=>`<div class="it ${sel===e.id?'on':''}" draggable="true" data-id="${e.id}">${esc(e.n||'—')}</div>`).join('');
-h+='<b>Kapcsolatok</b>'+Object.values(S.rels).map(r=>`<div class="it ${sel===r.id?'on':''}" data-id="${r.id}">${esc((S.els[r.a]||{}).n)} ${L[r.t]} ${esc((S.els[r.b]||{}).n)}</div>`).join('');$('ex').innerHTML=h}
-$('ex').onclick=e=>{const i=e.target.closest('.it');if(!i)return;if(i.dataset.d)cur=i.dataset.d;else sel=i.dataset.id;refresh()};
-$('ex').ondragstart=e=>{const i=e.target.closest('[data-id]');if(i)e.dataTransfer.setData('text/plain',i.dataset.id)};
-function props(){const e=S.els[sel],r=S.rels[sel];let h='';const I=(o,k,l)=>`<label>${l}<input data-o="${o.id}" data-k="${k}" value="${esc(o[k]||'')}"></label>`,A=(o,k,l)=>`<label>${l}<textarea data-o="${o.id}" data-k="${k}">${esc(o[k]||'')}</textarea></label>`;
-if(e){h=`<b>${L[e.t]}</b>`+I(e,'n','Név');if(e.t==='Class')h+=I(e,'st','Sztereotípia')+`<label><input type="checkbox" data-o="${e.id}" data-k="ab" ${e.ab?'checked':''}> Absztrakt</label>`;
-if(e.t==='Class'||e.t==='Interface')h+=(e.t==='Class'?A(e,'at','Attribútumok (soronként)'):'')+A(e,'op','Műveletek (soronként)');if(e.t==='Enum')h+=A(e,'at','Literálok');if(e.t==='State')h+=A(e,'at','Belső tevékenységek (entry / do / exit)');
-if(e.t==='Lifeline')h+=`<label>Típus (osztály)<select data-o="${e.id}" data-k="tr"><option value="">–</option>${Object.values(S.els).filter(c=>c.t==='Class').map(c=>`<option value="${c.id}" ${e.tr===c.id?'selected':''}>${esc(c.n)}</option>`).join('')}</select></label>`;h+=A(e,'d','Dokumentáció')}
-else if(r){h=`<b>${L[r.t]}</b>`;const tg=S.els[r.b],ops=tg&&tg.tr&&S.els[tg.tr]?ln(S.els[tg.tr].op).map(o=>o.replace(/^[+\-#~]\s*/,'')):[];h+=`<label>${r.t==='Transition'?'esemény [őr] / művelet':r.t==='Flow'?'Őr [feltétel]':'Címke / üzenet'}<input data-o="${r.id}" data-k="l" value="${esc(r.l)}" list="ol"></label><datalist id="ol">${ops.map(o=>`<option value="${esc(o)}">`).join('')}</datalist>`;if(['Association','Aggregation','Composition'].includes(r.t))h+=I(r,'ma','Multiplicitás (forrás)')+I(r,'mb','Multiplicitás (cél)')}
-else h='<i>Jelölj ki egy elemet vagy kapcsolatot.<br><br>Del: elrejtés a diagramról<br>Shift+Del: törlés a modellből<br>F2 / dupla kattintás: átnevezés<br>Ctrl+Z / Ctrl+Y: undo / redo</i>';$('pr').innerHTML=h}
-$('pr').onchange=ev=>{const i=ev.target,o=S.els[i.dataset.o]||S.rels[i.dataset.o];if(o)commit(()=>o[i.dataset.k]=i.type==='checkbox'?i.checked:i.value)};
-function audit(){const m=[],R=Object.values(S.rels),up=id=>R.filter(r=>r.t==='Generalization'&&r.a===id).map(r=>r.b),reach=(x,t,s=new Set)=>x===t||(!s.has(x)&&s.add(x)&&up(x).some(y=>reach(y,t,s)));
-Object.values(S.els).forEach(e=>{if(!e.n&&!NN.has(e.t))m.push(['w','Névtelen elem: '+L[e.t]])});
-R.forEach(r=>{if(r.t==='Generalization'&&reach(r.b,r.a))m.push(['e','Körkörös öröklődés: '+S.els[r.a].n]);if(r.t==='Transition'&&S.els[r.a].t==='Final')m.push(['e','Végállapotból nem indulhat átmenet']);if(r.t==='Flow'&&S.els[r.a].t==='Decision'&&!r.l)m.push(['w','Elágazásból kimenő él őr-feltétel nélkül']);if(r.t==='Transition'&&S.els[r.b].t==='Initial')m.push(['e','Kezdőállapotba nem vezethet átmenet'])});
-$('au').innerHTML='<b>Modell audit</b> – '+(m.length?m.length+' észrevétel':'nincs hiba')+m.map(x=>`<div class="${x[0]}">${x[0]==='e'?'✖':'⚠'} ${esc(x[1])}</div>`).join('')}
-function refresh(){fix();$('tabs').innerHTML=S.ds.map(d=>`<div class="tab ${d.id===cur?'on':''}" data-d="${d.id}">${esc(d.name)}</div>`).join('');cw.innerHTML=svgMarkup();pal();tree();props();audit()}
-$('tabs').onclick=e=>{const t=e.target.closest('[data-d]');if(t){cur=t.dataset.d;tool=pend=null;refresh()}};
-S=sample();cur=S.ds[0].id;refresh();
-</script></body></html>
+
+  <!-- A szkriptek sorrendje számít: később betöltött fájl használja a korábbiak függvényeit -->
+  <script src="js/utils.js"></script>
+  <script src="js/config.js"></script>
+  <script src="js/state.js"></script>
+  <script src="js/sample.js"></script>
+  <script src="js/render.js"></script>
+  <script src="js/export.js"></script>
+  <script src="js/interaction.js"></script>
+  <script src="js/panels.js"></script>
+  <script src="js/main.js"></script>
+</body>
+</html>
