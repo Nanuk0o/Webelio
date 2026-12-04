@@ -1,4 +1,4 @@
-# MiniModelio – UML modellező
+# Webelio
 
 Telepítés nélkül fut: nyisd meg az `index.html`-t bármelyik böngészőben (Windows, Linux, macOS).
 

@@ -3,12 +3,36 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <title>MiniModelio – UML modellező</title>
+  <title>Webelio – UML modellező</title>
+  <link rel="icon" type="image/svg+xml" href="icon.svg">
+  <link rel="apple-touch-icon" href="icon.svg">
   <link rel="stylesheet" href="css/style.css">
 </head>
 <body>
 <div id="app">
 <header id="tb">
+<div class="brand" title="Webelio – UML modellező">
+  <svg viewBox="0 0 256 256" width="22" height="22" aria-hidden="true">
+    <defs>
+      <radialGradient id="wRed" cx="35%" cy="30%" r="75%"><stop offset="0%" stop-color="#d41919"/><stop offset="60%" stop-color="#a50e0e"/><stop offset="100%" stop-color="#700707"/></radialGradient>
+      <linearGradient id="wWedge" x1="0%" y1="0%" x2="100%" y2="0%"><stop offset="0%" stop-color="#b8bcc2"/><stop offset="100%" stop-color="#dcdfe4"/></linearGradient>
+      <clipPath id="wRing"><path d="M 128,4 A 124,124 0 1,0 128,252 A 124,124 0 1,0 128,4 Z M 128,62 A 66,66 0 1,1 128,194 A 66,66 0 1,1 128,62 Z" clip-rule="evenodd"/></clipPath>
+    </defs>
+    <circle cx="128" cy="128" r="124" fill="url(#wRed)"/>
+    <g clip-path="url(#wRing)">
+      <path d="M 128,128 L 245,60.5 A 135,135 0 0,1 245,195.5 Z" fill="url(#wWedge)" stroke="#9da2a8" stroke-width="2"/>
+      <g stroke="#b8bcc2" stroke-width="2" opacity="0.85"><line x1="128" y1="4" x2="128" y2="62"/><line x1="128" y1="194" x2="128" y2="252"/><line x1="20.6" y1="66" x2="70.8" y2="95"/><line x1="20.6" y1="190" x2="70.8" y2="161"/></g>
+    </g>
+    <circle cx="128" cy="128" r="64" fill="url(#wRed)" stroke="#ffffff" stroke-width="4.5"/>
+    <g stroke-linecap="round" stroke-width="16">
+      <line x1="128" y1="106" x2="112" y2="156" stroke="#b8bcc2"/>
+      <line x1="128" y1="106" x2="144" y2="156" stroke="#c8ccd1"/>
+      <line x1="94" y1="98" x2="112" y2="156" stroke="#ffffff"/>
+      <line x1="162" y1="98" x2="144" y2="156" stroke="#ffffff"/>
+    </g>
+  </svg>
+  <span>Webelio</span>
+</div>
 <button onclick="newP()">Új</button><button onclick="save()">Mentés</button><button onclick="$('fi').click()">Betöltés</button><input id="fi" type="file" accept=".json" hidden>
 <button onclick="undo()">↶</button><button onclick="redo()">↷</button><button onclick="zm(.1)">＋</button><button onclick="zm(-.1)">－</button><button onclick="fit();refresh()">Illesztés</button>
 <label><input type="checkbox" id="gr" checked onchange="refresh()"> Rács</label>

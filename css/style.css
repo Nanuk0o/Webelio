@@ -1,4 +1,4 @@
-/* MiniModelio stílusok – a színek a :root változókban vannak (világos/sötét téma) */
+/* Webelio stílusok – a színek a :root változókban vannak (világos/sötét téma) */
 :root {
   --bg:#eef0f3;
   --pn:#fff;
@@ -67,6 +67,23 @@ body {
   flex-wrap:wrap;
   padding:5px;
   align-items:center;
+}
+
+.brand {
+  display:flex;
+  align-items:center;
+  gap:6px;
+  font-weight:700;
+  font-size:14px;
+  padding:0 8px 0 3px;
+  margin-right:2px;
+  border-right:1px solid var(--bd);
+  user-select:none;
+}
+
+.brand svg {
+  display:block;
+  flex-shrink:0;
 }
 
 #ex {
