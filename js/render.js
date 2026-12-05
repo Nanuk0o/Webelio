@@ -13,11 +13,21 @@ function renderCanvas() {
 }
 
 // Pálcikaember segédrajzoló
-function renderActorFigure(x, y, label) {
-    const cx = x + 25;
-    return `<circle cx="${cx}" cy="${y + 10}" r="8" ${SHAPE_ATTR}/>` +
-           `<path d="M${cx},${y + 18}v26M${x + 5},${y + 28}h40M${cx},${y + 44}l-16,24M${cx},${y + 44}l16,24" ${LINE_ATTR}/>` +
-           svgText(cx, y + 82, label);
+function renderActorFigure(x, y, w, h, label) {
+    const cx = x + w / 2;
+    const scaleY = Math.max(0.6, h / 84);
+    const r = Math.min(10, Math.max(6, 8 * scaleY));
+    const headY = y + r + 2;
+    const neckY = headY + r;
+    const hipY = neckY + 26 * scaleY;
+    const armY = neckY + 10 * scaleY;
+    const footY = hipY + 24 * scaleY;
+    const armSpan = Math.min(w * 0.42, 24);
+    const legSpan = Math.min(w * 0.36, 18);
+
+    return `<circle cx="${cx}" cy="${headY}" r="${r}" ${SHAPE_ATTR}/>` +
+           `<path d="M${cx},${neckY}V${hipY}M${cx - armSpan},${armY}H${cx + armSpan}M${cx},${hipY}L${cx - legSpan},${footY}M${cx},${hipY}L${cx + legSpan},${footY}" ${LINE_ATTR}/>` +
+           svgText(cx, footY + 14, label);
 }
 
 // Osztályszerű 3 rekeszes doboz rajzoló
@@ -54,15 +64,15 @@ const NODE_RENDERERS = {
         `<polygon points="${x},${y} ${x + w - 14},${y} ${x + w},${y + 14} ${x + w},${y + h} ${x},${y + h}" ${SHAPE_ATTR}/>` +
         svgText(cx, cy + 4, el.n),
 
-    Actor: ({ el, diagram, node, x, y, h, cx }) => {
+    Actor: ({ el, diagram, node, x, y, w, h, cx }) => {
         if (diagram.type === 'sequence') {
             const typeSuffix = el.tr && AppState.project.els[el.tr] ? ' : ' + AppState.project.els[el.tr].n : '';
             const endY = getLifelineEnd(node, diagram);
-            return renderActorFigure(x, y, (el.n || '') + typeSuffix) +
+            return renderActorFigure(x, y, w, h, (el.n || '') + typeSuffix) +
                    `<line class="no-sel" x1="${cx}" y1="${y + h}" x2="${cx}" y2="${endY}" ${LINE_ATTR} stroke-dasharray="5 4"/>` +
                    `<line class="no-sel" x1="${cx}" y1="${y + h}" x2="${cx}" y2="${endY}" stroke="transparent" stroke-width="28"/>`;
         }
-        return renderActorFigure(x, y, el.n);
+        return renderActorFigure(x, y, w, h, el.n);
     },
 
     Lifeline: ({ el, diagram, node, x, y, w, h, cx, cy }) => {
@@ -114,9 +124,7 @@ const NODE_RENDERERS = {
         return `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${LINE_ATTR}/>` +
                `<polygon points="${x},${y} ${x + 64},${y} ${x + 64},${y + 8} ${x + 52},${y + 20} ${x},${y + 20}" ${SHAPE_ATTR}/>` +
                `<text x="${x + 6}" y="${y + 14}" font-weight="bold">${escapeHtml(el.op || 'alt')}</text>` +
-               (el.g ? `<text x="${x + 6}" y="${y + 34}">[${escapeHtml(el.g)}]</text>` : '') +
-               (hasTwo ? `<line x1="${x}" x2="${x + w}" y1="${lineY}" y2="${lineY}" ${LINE_ATTR} stroke-dasharray="6 4"/>` +
-                         (el.g2 ? `<text x="${x + 6}" y="${lineY + 15}">[${escapeHtml(el.g2)}]</text>` : '') : '');
+               (hasTwo ? `<line x1="${x}" x2="${x + w}" y1="${lineY}" y2="${lineY}" ${LINE_ATTR} stroke-dasharray="6 4"/>` : '');
     },
 
     Initial: ({ cx, cy }) => `<circle cx="${cx}" cy="${cy}" r="11" fill="var(--tx)" stroke="var(--tx)"/>`,
@@ -156,11 +164,41 @@ function renderNode(node, diagram) {
     );
     const inner = renderer(ctx);
     const isSelected = isSelectedId(el.id);
-    const resizeHandle = isSelected && AppState.selectedIds.length === 1 && RESIZABLE_TYPES.has(el.t)
-        ? `<rect data-rz="${node.id}" x="${node.x + w - 12}" y="${node.y + h - 12}" width="12" height="12" ${SHAPE_ATTR} style="cursor:nwse-resize"/>`
+    // Minden elem méretezhető manuálisan (kivéve a rögzített méretű jelölőket: Initial, Final, stb.)
+    const resizeHandle = isSelected && AppState.selectedIds.length === 1 && !FIXED_SIZE_TYPES.has(el.t)
+        ? `<rect data-rz="${node.id}" x="${node.x + w - 10}" y="${node.y + h - 10}" width="10" height="10" fill="var(--ac)" stroke="var(--pn)" stroke-width="1.2" rx="2" style="cursor:nwse-resize"/>`
         : '';
 
     return `<g class="nd${isSelected ? ' sel' : ''}" data-n="${node.id}">${inner}${resizeHandle}</g>`;
+}
+
+// Guard feltételek kirajzolása legfelülre (a kapcsolatok és elemek fölé)
+function renderFragmentGuardsOverlay(diagram) {
+    let svg = '';
+    diagram.nodes.forEach(node => {
+        const el = AppState.project.els[node.ref];
+        if (!el || el.t !== 'Fragment') return;
+        const [w, h] = getNodeDimensions(node);
+        const lineY = node.y + h * (el.sp || 50) / 100;
+        const hasTwo = el.op === 'alt' || el.op === 'par';
+        if (el.g) {
+            svg += `<text x="${node.x + 6}" y="${node.y + 34}" stroke="var(--pn)" stroke-width="3" paint-order="stroke">[${escapeHtml(el.g)}]</text>`;
+        }
+        if (hasTwo && el.g2) {
+            svg += `<text x="${node.x + 6}" y="${lineY + 15}" stroke="var(--pn)" stroke-width="3" paint-order="stroke">[${escapeHtml(el.g2)}]</text>`;
+        }
+    });
+    return svg;
+}
+
+// Segédvonalak rajzolása középpontokhoz történő illesztéskor (alignment guides)
+function renderSnapGuides() {
+    if (!dragState || !Array.isArray(dragState.snapGuides) || !dragState.snapGuides.length) return '';
+    return dragState.snapGuides.map(g =>
+        g.axis === 'x'
+            ? `<line x1="${g.pos}" y1="-5000" x2="${g.pos}" y2="5000" stroke="var(--ac)" stroke-width="1" stroke-dasharray="4 3" pointer-events="none"/>`
+            : `<line x1="-5000" y1="${g.pos}" x2="5000" y2="${g.pos}" stroke="var(--ac)" stroke-width="1" stroke-dasharray="4 3" pointer-events="none"/>`
+    ).join('');
 }
 
 function renderPlacementPreview(diagram) {
@@ -212,8 +250,10 @@ function renderPinBox(pt, dirVec) {
 
 function computeSequenceEdgeLayout(rel, sourceNode, targetNode, seqState, labelText) {
     const y = rel.y || 130;
-    const cxA = sourceNode.x + sourceNode.w / 2;
-    const cxB = targetNode.x + targetNode.w / 2;
+    const [sw] = getNodeDimensions(sourceNode);
+    const [tw] = getNodeDimensions(targetNode);
+    const cxA = sourceNode.x + sw / 2;
+    const cxB = targetNode.x + tw / 2;
 
     if (sourceNode === targetNode) {
         if (rel.t === 'Reply') {
@@ -245,36 +285,48 @@ function computeSequenceEdgeLayout(rel, sourceNode, targetNode, seqState, labelT
 
     const dir = cxB > cxA ? 1 : -1;
     const startBounds = seqState.getActiveXBounds(rel.a, y, cxA);
-    const endBounds = seqState.getActiveXBounds(rel.b, y, cxB);
     const x1 = dir > 0 ? startBounds.right : startBounds.left;
-    const x2 = rel.t === 'Create'
-        ? (dir > 0 ? targetNode.x : targetNode.x + targetNode.w)
-        : (dir > 0 ? endBounds.left : endBounds.right);
+
+    // Cél X meghatározása: ha ezen az Y-on már futott aktivációs sáv (beágyazott hívás), az új sáv bal széléhez csatlakozik
+    const myBar = seqState.bars.find(b => b.msgId === rel.id);
+    let x2;
+    if (rel.t === 'Create') {
+        x2 = dir > 0 ? targetNode.x : targetNode.x + tw;
+    } else if (myBar && myBar.depth > 0) {
+        x2 = dir > 0 ? myBar.x : myBar.x + 10;
+    } else {
+        const endBounds = seqState.getActiveXBounds(rel.b, y, cxB);
+        x2 = dir > 0 ? endBounds.left : endBounds.right;
+    }
+
     return { pts: [[x1, y], [x2, y]], labelX: (x1 + x2) / 2, labelY: y - 5 };
 }
 
-function renderEdge(edgeRef, diagram, routedPaths, seqState, isExport = false) {
+// Külön számítja az él geometriáját (vonalak + címkék), hogy a címkék a legfelső SVG rétegre kerülhessenek!
+function buildEdgeRenderData(edgeRef, diagram, routedPaths, seqState, isExport = false) {
     const rel = AppState.project.rels[edgeRef.ref];
     const sourceNode = rel && findNode(rel.a);
     const targetNode = rel && findNode(rel.b);
-    if (!sourceNode || !targetNode) return '';
+    if (!sourceNode || !targetNode) return null;
 
     const style = Object.assign({}, EDGE_STYLES[rel.t]);
     if (rel.t === 'Create') delete style.dashed;
     if (diagram.type === 'usecase' && rel.t === 'Association') delete style.end;
     const labelText = (style.stereo ? '«' + style.stereo + '» ' : '') + (rel.l || '');
 
-    const renderLabel = (key, pos, text) => {
+    const makeLabelObj = (key, pos, text) => {
         const offset = (rel.lo && rel.lo[key]) || [0, 0];
-        return svgText(
-            pos[0] + offset[0],
-            pos[1] + offset[1],
-            text,
-            `data-lk="${key}" style="cursor:move" stroke="var(--pn)" stroke-width="3" paint-order="stroke"`
-        );
+        return {
+            relId: rel.id,
+            key,
+            x: pos[0] + offset[0],
+            y: pos[1] + offset[1],
+            text
+        };
     };
 
-    let pts, labelX, labelY, multStart = '', multEnd = '', pinDecorations = '';
+    let pts, labelX, labelY, pinDecorations = '';
+    const labels = [];
 
     if (diagram.type === 'sequence') {
         ({ pts, labelX, labelY } = computeSequenceEdgeLayout(rel, sourceNode, targetNode, seqState, labelText));
@@ -298,7 +350,7 @@ function renderEdge(edgeRef, diagram, routedPaths, seqState, isExport = false) {
         }
     } else {
         pts = routedPaths[rel.id];
-        if (!pts) return '';
+        if (!pts) return null;
         let bestIdx = 0, bestLen = -1;
         for (let i = 0; i < pts.length - 1; i++) {
             const len = Math.hypot(pts[i + 1][0] - pts[i][0], pts[i + 1][1] - pts[i][1]);
@@ -328,13 +380,15 @@ function renderEdge(edgeRef, diagram, routedPaths, seqState, isExport = false) {
                 pts[pts.length - 1] = [pEnd[0] - dEnd[0] / lenEnd * 6, pEnd[1] - dEnd[1] / lenEnd * 6];
             }
 
-            if (rel.pa) multStart = renderLabel('pa', nearEnd(pStart, pNext, 16), rel.pa);
-            if (rel.pb) multEnd = renderLabel('pb', nearEnd(pEnd, pPrev, 16), rel.pb);
+            if (rel.pa) labels.push(makeLabelObj('pa', nearEnd(pStart, pNext, 16), rel.pa));
+            if (rel.pb) labels.push(makeLabelObj('pb', nearEnd(pEnd, pPrev, 16), rel.pb));
         } else {
-            if (rel.ma) multStart = renderLabel('a', nearEnd(pts[0], pts[1]), rel.ma);
-            if (rel.mb) multEnd = renderLabel('b', nearEnd(pts[pts.length - 1], pts[pts.length - 2]), rel.mb);
+            if (rel.ma) labels.push(makeLabelObj('a', nearEnd(pts[0], pts[1]), rel.ma));
+            if (rel.mb) labels.push(makeLabelObj('b', nearEnd(pts[pts.length - 1], pts[pts.length - 2]), rel.mb));
         }
     }
+
+    if (labelText) labels.push(makeLabelObj('l', [labelX, labelY], labelText));
 
     const pathD = 'M' + pts.map(p => p.join(',')).join('L');
     const isSelected = isSelectedId(rel.id);
@@ -348,13 +402,33 @@ function renderEdge(edgeRef, diagram, routedPaths, seqState, isExport = false) {
             `<circle class="no-sel" data-ep="end" cx="${pEnd[0]}" cy="${pEnd[1]}" r="5" fill="var(--ac)" stroke="var(--pn)" stroke-width="1.5" style="cursor:pointer"/>`;
     }
 
-    return `<g class="ed${isSelected ? ' sel' : ''}" data-e="${rel.id}">` +
-           `<path d="${pathD}" ${LINE_ATTR} ${style.dashed ? 'stroke-dasharray="6 4"' : ''} ${style.end ? `marker-end="url(#${style.end})"` : ''} ${style.start ? `marker-start="url(#${style.start})"` : ''}/>` +
-           `<path d="${pathD}" fill="none" stroke="transparent" stroke-width="12" style="cursor:grab"/>` +
-           pinDecorations +
-           endHandles +
-           (labelText ? renderLabel('l', [labelX, labelY], labelText) : '') +
-           multStart + multEnd + '</g>';
+    const lineSvg = `<g class="ed${isSelected ? ' sel' : ''}" data-e="${rel.id}">` +
+                    `<path d="${pathD}" ${LINE_ATTR} ${style.dashed ? 'stroke-dasharray="6 4"' : ''} ${style.end ? `marker-end="url(#${style.end})"` : ''} ${style.start ? `marker-start="url(#${style.start})"` : ''}/>` +
+                    `<path d="${pathD}" fill="none" stroke="transparent" stroke-width="12" style="cursor:grab"/>` +
+                    pinDecorations +
+                    endHandles +
+                    '</g>';
+
+    return { lineSvg, labels };
+}
+
+function renderEdgeLabelsOverlay(edgeDataList) {
+    let svg = '';
+    edgeDataList.forEach(item => {
+        if (!item || !item.labels.length) return;
+        const isSelected = isSelectedId(item.labels[0].relId);
+        svg += `<g class="ed-lbl${isSelected ? ' sel' : ''}" data-e="${item.labels[0].relId}">`;
+        item.labels.forEach(lbl => {
+            svg += svgText(
+                lbl.x,
+                lbl.y,
+                lbl.text,
+                `data-lk="${lbl.key}" style="cursor:move" stroke="var(--pn)" stroke-width="3.5" paint-order="stroke"`
+            );
+        });
+        svg += '</g>';
+    });
+    return svg;
 }
 
 const buildMarker = (id, width, refX, pathD, fill) =>
@@ -399,10 +473,19 @@ function renderDiagramSvg(isExport = false) {
         if (t === 'Activation') return 10;
         return 0;
     };
-    const body = [...diagram.nodes].sort((a, b) => zOrder(a) - zOrder(b)).map(n => renderNode(n, diagram)).join('') +
-                 (seqState ? renderActivationBars(seqState, isExport) : '') +
-                 diagram.edges.map(e => renderEdge(e, diagram, routed, seqState, isExport)).join('') +
-                 (isExport ? '' : renderPlacementPreview(diagram) + renderMarqueeBox());
+
+    const nodesSvg = [...diagram.nodes].sort((a, b) => zOrder(a) - zOrder(b)).map(n => renderNode(n, diagram)).join('');
+    const actsSvg = seqState ? renderActivationBars(seqState, isExport) : '';
+    const edgeDataList = diagram.edges.map(e => buildEdgeRenderData(e, diagram, routed, seqState, isExport)).filter(Boolean);
+    const edgeLinesSvg = edgeDataList.map(d => d.lineSvg).join('');
+    // A címkék és guard feltételek minden más réteg fölé kerülnek!
+    const topLabelsSvg = renderEdgeLabelsOverlay(edgeDataList) + renderFragmentGuardsOverlay(diagram);
+
+    const body = nodesSvg +
+                 actsSvg +
+                 edgeLinesSvg +
+                 topLabelsSvg +
+                 (isExport ? '' : renderSnapGuides() + renderPlacementPreview(diagram) + renderMarqueeBox());
 
     if (isExport) {
         return `<svg ${svgHead} width="${box.w}" height="${box.h}" viewBox="${box.x} ${box.y} ${box.w} ${box.h}">${buildDefs(false)}<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" fill="var(--bg)"/>${body}</svg>`;

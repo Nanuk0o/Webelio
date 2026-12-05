@@ -339,6 +339,19 @@ function createRelation(type, sourceId, targetId) {
 function rotateSelectedFork() {
     const node = findNode(AppState.selectedId);
     if (node) {
-        commit(() => { [node.w, node.h] = [node.h, node.w]; });
+        commit(() => {
+            const [curW, curH] = getNodeDimensions(node);
+            node.w = curH;
+            node.h = curW;
+            // Forgatáskor a korábbi manuális oldal-kényszereket (sa/sb) is frissítjük, ha érvénytelenné váltak
+            const diagram = currentDiagram();
+            const allowed = getAllowedSidesForNode(node);
+            diagram?.edges.forEach(e => {
+                const r = AppState.project.rels[e.ref];
+                if (!r) return;
+                if (r.a === node.ref && r.sa && !allowed.includes(r.sa)) delete r.sa;
+                if (r.b === node.ref && r.sb && !allowed.includes(r.sb)) delete r.sb;
+            });
+        });
     }
 }

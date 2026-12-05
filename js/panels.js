@@ -308,10 +308,16 @@ function renderRelationProperties(rel, diagram) {
         html += propInputField(rel, 'ma', 'Multiplicitás (forrás)') + propInputField(rel, 'mb', 'Multiplicitás (cél)');
     }
     if (diagram && diagram.type !== 'sequence' && rel.a !== rel.b) {
-        const sideOpts = cur => [['', 'Automatikus'], ['T', 'Fent'], ['B', 'Lent'], ['L', 'Balra'], ['R', 'Jobbra']]
+        const sideLabels = { T: 'Fent', B: 'Lent', L: 'Balra', R: 'Jobbra' };
+        const nodeA = findNode(rel.a);
+        const nodeB = findNode(rel.b);
+        const allowedA = nodeA ? getAllowedSidesForNode(nodeA) : ['T', 'B', 'L', 'R'];
+        const allowedB = nodeB ? getAllowedSidesForNode(nodeB) : ['T', 'B', 'L', 'R'];
+
+        const sideOpts = (cur, allowed) => [['', 'Automatikus'], ...allowed.map(s => [s, sideLabels[s]])]
             .map(([val, txt]) => `<option value="${val}" ${(cur || '') === val ? 'selected' : ''}>${txt}</option>`).join('');
-        html += `<label>Kimeneti oldal<select data-o="${rel.id}" data-k="sa">${sideOpts(rel.sa)}</select></label>` +
-                `<label>Bemeneti oldal<select data-o="${rel.id}" data-k="sb">${sideOpts(rel.sb)}</select></label>`;
+        html += `<label>Kimeneti oldal<select data-o="${rel.id}" data-k="sa">${sideOpts(rel.sa, allowedA)}</select></label>` +
+                `<label>Bemeneti oldal<select data-o="${rel.id}" data-k="sb">${sideOpts(rel.sb, allowedB)}</select></label>`;
         if (rel.sa || rel.sb || rel.shift) {
             html += '<button data-prop-act="resetRoute">Útvonal visszaállítása</button>';
         }

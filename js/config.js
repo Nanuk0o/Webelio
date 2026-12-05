@@ -47,14 +47,14 @@ const DEFAULT_SIZES = {
     Initial: [24, 24], Final: [30, 30], FlowFinal: [30, 30], Decision: [44, 44], Choice: [40, 40],
     Fork: [120, 8], Action: [130, 44], TimeEvent: [36, 44], State: [150, 64], Object: [100, 40], Actor: [50, 84],
     UseCase: [140, 58], System: [400, 320], Lifeline: [120, 34], Activation: [10, 50], Note: [130, 60],
-    Class: [170, 0], Interface: [170, 0], Enum: [170, 0],
+    Class: [170, 60], Interface: [170, 60], Enum: [170, 60],
     Fragment: [320, 160], Swimlane: [640, 150], CState: [320, 200], HistoryS: [30, 30], HistoryD: [30, 30]
 };
 
 // Kategóriák (halmazok a gyors lekérdezéshez)
 const NAMELESS_TYPES = new Set(['Initial', 'Final', 'FlowFinal', 'Fork', 'Choice', 'Decision', 'Fragment', 'HistoryS', 'HistoryD', 'Activation']);
 const CLASS_LIKE_TYPES = new Set(['Class', 'Interface', 'Enum']);
-const RESIZABLE_TYPES = new Set(['System', 'Fragment', 'Swimlane', 'CState']);
+const FIXED_SIZE_TYPES = new Set(['Initial', 'Final', 'FlowFinal', 'HistoryS', 'HistoryD', 'Activation']);
 const CONTAINER_TYPES = new Set(['System', 'Swimlane', 'CState']);
 const BACKGROUND_TYPES = new Set(['System', 'Swimlane', 'CState', 'Fragment']);
 const DIAMOND_TYPES = new Set(['Decision', 'Choice']);

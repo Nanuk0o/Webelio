@@ -46,7 +46,8 @@ function buildSequenceState(diagram) {
         if (!targetNode) return;
 
         const y = msg.y || 130;
-        const cx = targetNode.x + targetNode.w / 2;
+        const [tw] = getNodeDimensions(targetNode);
+        const cx = targetNode.x + tw / 2;
         const isSelf = msg.a === msg.b;
 
         const reply = findMatchingReply(msgs, idx + 1, msg.a, msg.b, claimedReplies);
@@ -70,19 +71,22 @@ function buildSequenceState(diagram) {
                 depth
             });
         } else {
+            // Ha már van aktív sáv a cél életvonalon ezen az Y-on, rekurzív/beágyazott aktivációként eltolva rajzoljuk
+            const activeCount = isCoveringAt(bars, msg.b, y).length + isCoveringAt(manualActs, msg.b, y).length;
+            const depth = activeCount;
             const defaultEnd = reply ? (reply.y || 130) : y + 40;
             const endY = Math.max(y + 12, typeof msg.actEnd === 'number' ? msg.actEnd : defaultEnd);
             if (reply && (reply.y || 130) !== endY) reply.y = endY;
 
             bars.push({
                 nodeRef: msg.b,
-                x: cx - 5,
+                x: cx - 5 + depth * 5,
                 startY: y,
                 endY,
                 msgId: msg.id,
                 replyId: reply ? reply.id : null,
                 isSelf: false,
-                depth: 0
+                depth
             });
         }
     });

@@ -31,15 +31,31 @@ function getSidePort(node, side, index, total) {
     return [node.x + w * ratio, node.y + h];
 }
 
-// Kattintott/húzott pont alapján meghatározza a csomópont legközelebbi oldalát ('T', 'B', 'L', 'R')
+// Kattintott/húzott pont alapján meghatározza a csomópont legközelebbi engedélyezett oldalát
 function getNearestNodeSide(node, px, py) {
     const [w, h] = getNodeDimensions(node);
-    const nx = (px - (node.x + w / 2)) / Math.max(1, w / 2);
-    const ny = (py - (node.y + h / 2)) / Math.max(1, h / 2);
-    if (Math.abs(nx) >= Math.abs(ny)) {
-        return nx >= 0 ? 'R' : 'L';
+    const allowed = getAllowedSidesForNode(node);
+    const cx = node.x + w / 2;
+    const cy = node.y + h / 2;
+
+    const sideCenters = {
+        R: [node.x + w, cy],
+        L: [node.x, cy],
+        T: [cx, node.y],
+        B: [cx, node.y + h]
+    };
+
+    let bestSide = allowed[0];
+    let bestDist = Infinity;
+    for (const side of allowed) {
+        const [sx, sy] = sideCenters[side];
+        const d = Math.hypot(px - sx, py - sy);
+        if (d < bestDist) {
+            bestDist = d;
+            bestSide = side;
+        }
     }
-    return ny >= 0 ? 'B' : 'T';
+    return bestSide;
 }
 
 function getPortStub(pt, side, dist = 24) {
@@ -107,8 +123,19 @@ function simplifyOrthoPath(pts) {
     return out;
 }
 
+// Ellenőrzi, hogy az él egyetlen szakasza sem metsz bele saját végponti elemeinek belső téglalapjába
+function pathEntersEndpointInterior(pts, rectA, rectB) {
+    for (let i = 0; i < pts.length - 1; i++) {
+        // Az első szakasz a 'p'-ből indul (a pereméről), a többi szakasz nem érhet bele A belsejébe
+        if (i > 0 && segmentHitsRect(pts[i], pts[i + 1], rectA)) return true;
+        // Az utolsó szakasz a 'q'-ba érkezik (b peremére), a korábbi szakaszok nem érhetnek bele B belsejébe
+        if (i < pts.length - 2 && segmentHitsRect(pts[i], pts[i + 1], rectB)) return true;
+    }
+    return false;
+}
+
 function findObstacleFreePath(start, end, obstacles, usedSegments, laneOffset = 0) {
-    const margin = 18;
+    const margin = 16;
     const rects = obstacles.map(r => ({
         x1: r.x - margin,
         y1: r.y - margin,
@@ -213,17 +240,33 @@ function computeOrthogonalRoutes(diagram) {
     const routesList = [], sideGroups = {}, nodePairs = {};
     const allSides = ['R', 'L', 'B', 'T'];
 
+    // Rombusz csúcsok foglaltsága: minden csúcson összesen max 1 kapcsolat (akár be, akár ki)
     const diamondUsage = {};
-    const getDiamondSlot = (node, preferredSides, dir) => {
+    const reserveDiamondSlot = (node, preferredSides) => {
         const elType = AppState.project.els[node.ref]?.t;
-        if (!DIAMOND_TYPES.has(elType)) return preferredSides[0];
-        const usage = (diamondUsage[node.id] = diamondUsage[node.id] || {
-            R: { in: 0, out: 0 }, L: { in: 0, out: 0 }, T: { in: 0, out: 0 }, B: { in: 0, out: 0 }
-        });
+        if (!DIAMOND_TYPES.has(elType)) return null;
+        const usage = (diamondUsage[node.id] = diamondUsage[node.id] || { R: 0, L: 0, T: 0, B: 0 });
         const candidates = [...new Set([...preferredSides, ...allSides])];
-        const chosen = candidates.find(s => usage[s][dir] === 0) || candidates[0];
-        usage[chosen][dir]++;
+        const chosen = candidates.find(s => usage[s] === 0) || candidates[0];
+        usage[chosen]++;
         return chosen;
+    };
+
+    const pickSideForNode = (node, preferredSides, manualSide) => {
+        const elType = AppState.project.els[node.ref]?.t;
+        const allowed = getAllowedSidesForNode(node);
+
+        if (DIAMOND_TYPES.has(elType)) {
+            const prefs = (manualSide && allowed.includes(manualSide))
+                ? [manualSide, ...preferredSides.filter(s => allowed.includes(s))]
+                : preferredSides.filter(s => allowed.includes(s));
+            return reserveDiamondSlot(node, prefs);
+        }
+
+        if (manualSide && allowed.includes(manualSide)) {
+            return manualSide;
+        }
+        return preferredSides.find(s => allowed.includes(s)) || allowed[0];
     };
 
     diagram.edges.forEach(edgeRef => {
@@ -244,8 +287,8 @@ function computeOrthogonalRoutes(diagram) {
             ? [dx > 0 ? 'L' : 'R', dy > 0 ? 'T' : 'B', dy > 0 ? 'B' : 'T', dx > 0 ? 'R' : 'L']
             : [dy > 0 ? 'T' : 'B', dx > 0 ? 'L' : 'R', dx > 0 ? 'R' : 'L', dy > 0 ? 'B' : 'T'];
 
-        const sideA = (rel.sa && allSides.includes(rel.sa)) ? rel.sa : getDiamondSlot(a, prefA, 'out');
-        const sideB = (rel.sb && allSides.includes(rel.sb)) ? rel.sb : getDiamondSlot(b, prefB, 'in');
+        const sideA = pickSideForNode(a, prefA, rel.sa);
+        const sideB = pickSideForNode(b, prefB, rel.sb);
 
         const pairKey = [a.id, b.id].sort().join(':');
         const pairList = (nodePairs[pairKey] = nodePairs[pairKey] || []);
@@ -287,14 +330,34 @@ function computeOrthogonalRoutes(diagram) {
             return;
         }
 
-        const stubA = getPortStub(p, item.sideA, 24);
-        const stubB = getPortStub(q, item.sideB, 24);
+        const [aw, ah] = getNodeDimensions(item.a);
+        const [bw, bh] = getNodeDimensions(item.b);
+        const rectA = { x: item.a.x, y: item.a.y, w: aw, h: ah, x1: item.a.x + 2, y1: item.a.y + 2, x2: item.a.x + aw - 2, y2: item.a.y + ah - 2 };
+        const rectB = { x: item.b.x, y: item.b.y, w: bw, h: bh, x1: item.b.x + 2, y1: item.b.y + 2, x2: item.b.x + bw - 2, y2: item.b.y + bh - 2 };
+
+        // A saját végpontokat is akadályként kezeljük, hogy a vonal ne fordulhasson vissza az elem belsejébe!
+        const allObstacles = [
+            ...solidNodes.filter(o => o.id !== item.a.id && o.id !== item.b.id),
+            rectA,
+            rectB
+        ];
+
+        const stubA = getPortStub(p, item.sideA, 22);
+        const stubB = getPortStub(q, item.sideB, 22);
         const pairOffset = (item.idx - (item.pairList.length - 1) / 2) * 28;
         const spreadOffset = pairOffset + ((routeIdx % 5) - 2) * 14;
 
-        const obstacles = solidNodes.filter(o => o.id !== item.a.id && o.id !== item.b.id);
-        const innerPath = findObstacleFreePath(stubA, stubB, obstacles, usedSegments, spreadOffset);
-        const finalPts = simplifyOrthoPath([p, ...innerPath, q]);
+        let innerPath = findObstacleFreePath(stubA, stubB, allObstacles, usedSegments, spreadOffset);
+        let finalPts = simplifyOrthoPath([p, ...innerPath, q]);
+
+        // Biztonsági ellenőrzés: ha bármelyik szakasz mégis metszené az elem belsejét, nagyobb kivezető csonkkal újraszámoljuk
+        if (pathEntersEndpointInterior(finalPts, rectA, rectB)) {
+            const safeStubA = getPortStub(p, item.sideA, 34);
+            const safeStubB = getPortStub(q, item.sideB, 34);
+            innerPath = findObstacleFreePath(safeStubA, safeStubB, allObstacles, usedSegments, spreadOffset);
+            finalPts = simplifyOrthoPath([p, ...innerPath, q]);
+        }
+
         result[item.id] = finalPts;
 
         for (let i = 0; i < finalPts.length - 1; i++) {

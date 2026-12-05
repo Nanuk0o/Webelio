@@ -8,7 +8,7 @@ let dragState = null;
 let previewPos = null;
 let marqueeState = null;
 
-// --- Koordináta- és rácssegédek ---
+// --- Koordináta-, rács- és középpont-igazítási segédek ---
 
 const toModelPos = ev => {
     const rect = canvasWrap.firstChild.getBoundingClientRect();
@@ -22,6 +22,47 @@ const getCenteredPlacementPos = (type, px, py) => {
     const [w, h] = getDefaultBoxSize(type);
     return [snapToGrid(px - w / 2), snapToGrid(py - h / 2)];
 };
+
+// Más elemek középpontjához való igazítás (snap) a grid mellett
+function computeCenterSnap(diagram, movingNodes, rawX, rawY, anchorNode, snapThreshold = 7) {
+    const guides = [];
+    if (!anchorNode || !diagram) return { x: rawX, y: rawY, guides };
+
+    const movingIds = new Set(movingNodes.map(m => m.node.id));
+    const [aw, ah] = getNodeDimensions(anchorNode);
+    const anchorCenterX = rawX + aw / 2;
+    const anchorCenterY = rawY + ah / 2;
+
+    let bestDx = null, bestDistX = snapThreshold + 1, guideX = null;
+    let bestDy = null, bestDistY = snapThreshold + 1, guideY = null;
+
+    diagram.nodes.forEach(other => {
+        if (movingIds.has(other.id)) return;
+        const elT = AppState.project.els[other.ref]?.t;
+        if (BACKGROUND_TYPES.has(elT)) return;
+
+        const [ox, oy] = getNodeCenter(other);
+        const distX = Math.abs(ox - anchorCenterX);
+        if (distX <= snapThreshold && distX < bestDistX) {
+            bestDistX = distX;
+            bestDx = ox - anchorCenterX;
+            guideX = ox;
+        }
+        const distY = Math.abs(oy - anchorCenterY);
+        if (distY <= snapThreshold && distY < bestDistY) {
+            bestDistY = distY;
+            bestDy = oy - anchorCenterY;
+            guideY = oy;
+        }
+    });
+
+    const snappedX = bestDx !== null ? Math.round(rawX + bestDx) : rawX;
+    const snappedY = bestDy !== null ? Math.round(rawY + bestDy) : rawY;
+    if (guideX !== null) guides.push({ axis: 'x', pos: guideX });
+    if (guideY !== null) guides.push({ axis: 'y', pos: guideY });
+
+    return { x: snappedX, y: snappedY, guides };
+}
 
 // --- Szekvenciadiagram-specifikus segédfüggvények ---
 
@@ -37,7 +78,8 @@ function resolveSequenceHostRef(diagram, targetNode, px, py, maxDist = 24) {
     diagram.nodes.forEach(n => {
         const t = AppState.project.els[n.ref]?.t;
         if (t !== 'Lifeline' && t !== 'Actor') return;
-        const d = Math.abs(px - (n.x + n.w / 2));
+        const [nw] = getNodeDimensions(n);
+        const d = Math.abs(px - (n.x + nw / 2));
         if (d <= bestDist && py >= n.y) {
             bestDist = d;
             best = n.ref;
@@ -175,7 +217,21 @@ function collectGroupMoveTargets(diagram, selectedIds) {
     };
 }
 
-function getEdgesInsideBox(diagram, minX, minY, maxX, maxY) {
+// 80%-os területi lefedettség alapján dönti el, hogy az elem bekerül-e a kijelölő téglalapba
+function isNodeCoveredByBox(node, minX, minY, maxX, maxY, minCoverageRatio = 0.8) {
+    const [w, h] = getNodeDimensions(node);
+    const nx1 = node.x, ny1 = node.y;
+    const nx2 = node.x + w, ny2 = node.y + h;
+
+    const interW = Math.max(0, Math.min(nx2, maxX) - Math.max(nx1, minX));
+    const interH = Math.max(0, Math.min(ny2, maxY) - Math.max(ny1, minY));
+    const interArea = interW * interH;
+    const nodeArea = Math.max(1, w * h);
+
+    return (interArea / nodeArea) >= minCoverageRatio;
+}
+
+function getEdgesInsideBox(diagram, minX, minY, maxX, maxY, minCoverageRatio = 0.8) {
     const insideEdgeIds = [];
     const routed = diagram.type === 'sequence' ? {} : computeOrthogonalRoutes(diagram);
 
@@ -188,17 +244,37 @@ function getEdgesInsideBox(diagram, minX, minY, maxX, maxY) {
 
         if (diagram.type === 'sequence') {
             const y = rel.y || 130;
-            const cxA = a.x + a.w / 2;
-            const cxB = b.x + b.w / 2;
-            const xMin = Math.min(cxA, cxB) - 5;
-            const xMax = Math.max(cxA, cxB) + (a === b ? 30 : 5);
-            const yMax = a === b ? y + 22 : y;
-            if (xMin >= minX && xMax <= maxX && y >= minY && yMax <= maxY) {
+            const [aw] = getNodeDimensions(a);
+            const [bw] = getNodeDimensions(b);
+            const cxA = a.x + aw / 2;
+            const cxB = b.x + bw / 2;
+            const x1 = Math.min(cxA, cxB) - 5;
+            const x2 = Math.max(cxA, cxB) + (a === b ? 30 : 5);
+            const totalLen = Math.max(1, x2 - x1);
+            const coveredLen = (y >= minY && y <= maxY)
+                ? Math.max(0, Math.min(x2, maxX) - Math.max(x1, minX))
+                : 0;
+            if ((coveredLen / totalLen) >= minCoverageRatio) {
                 insideEdgeIds.push(rel.id);
             }
         } else {
             const pts = routed[rel.id];
-            if (pts && pts.length && pts.every(([px, py]) => px >= minX && px <= maxX && py >= minY && py <= maxY)) {
+            if (!pts || pts.length < 2) return;
+            let totalLen = 0, insideLen = 0;
+            for (let i = 0; i < pts.length - 1; i++) {
+                const p1 = pts[i], p2 = pts[i + 1];
+                const segLen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
+                totalLen += segLen;
+                // Szakasz felezőpontja és végpontjai alapján arányosítjuk a lefedettséget
+                const mx = (p1[0] + p2[0]) / 2, my = (p1[1] + p2[1]) / 2;
+                const p1In = p1[0] >= minX && p1[0] <= maxX && p1[1] >= minY && p1[1] <= maxY;
+                const p2In = p2[0] >= minX && p2[0] <= maxX && p2[1] >= minY && p2[1] <= maxY;
+                const mIn = mx >= minX && mx <= maxX && my >= minY && my <= maxY;
+                if (p1In && p2In) insideLen += segLen;
+                else if (mIn) insideLen += segLen * 0.6;
+                else if (p1In || p2In) insideLen += segLen * 0.3;
+            }
+            if (totalLen > 0 && (insideLen / totalLen) >= minCoverageRatio) {
                 insideEdgeIds.push(rel.id);
             }
         }
@@ -216,8 +292,9 @@ function handleActiveToolClick(diagram, targetNode, px, py) {
         const hostRef = resolveSequenceHostRef(diagram, targetNode, px, py, 60);
         const hostNode = hostRef && findNode(hostRef);
         if (hostNode) {
-            const cx = hostNode.x + hostNode.w / 2;
-            const startY = Math.max(hostNode.y + hostNode.h + 10, snapToGrid(py));
+            const [hw, hh] = getNodeDimensions(hostNode);
+            const cx = hostNode.x + hw / 2;
+            const startY = Math.max(hostNode.y + hh + 10, snapToGrid(py));
             createElement('Activation', cx - 5, startY, { host: hostNode.ref });
             clearActiveTool();
             AppState.onChange();
@@ -305,12 +382,18 @@ function tryStartHandleDrag(ev, diagram, edgeGroup, px, py) {
 
     const resizeHandle = ev.target.closest('[data-rz]');
     if (resizeHandle) {
-        dragState = {
-            node: diagram.nodes.find(q => q.id === resizeHandle.dataset.rz),
-            isResize: true,
-            snapshot: JSON.stringify(AppState.project),
-            moved: false
-        };
+        const rNode = diagram.nodes.find(q => q.id === resizeHandle.dataset.rz);
+        if (rNode) {
+            const [curW, curH] = getNodeDimensions(rNode);
+            rNode.w = curW;
+            rNode.h = curH;
+            dragState = {
+                node: rNode,
+                isResize: true,
+                snapshot: JSON.stringify(AppState.project),
+                moved: false
+            };
+        }
         return true;
     }
 
@@ -385,6 +468,7 @@ canvasWrap.onmousedown = ev => {
 
         dragState = {
             groupMove: true,
+            anchorNode: targetNode,
             anchorX0: targetNode.x,
             anchorY0: targetNode.y,
             lockX: targets.nodes.length === 1 && targetType === 'Activation',
@@ -392,6 +476,7 @@ canvasWrap.onmousedown = ev => {
             oy: py - targetNode.y,
             items: targets.nodes,
             seqRels: targets.seqRels,
+            snapGuides: [],
             snapshot: JSON.stringify(AppState.project),
             moved: false
         };
@@ -408,9 +493,10 @@ canvasWrap.onmousedown = ev => {
         if (AppState.selectedIds.length > 1) {
             const targets = collectGroupMoveTargets(diagram, AppState.selectedIds);
             if (targets.nodes.length > 0 || targets.seqRels.length > 0) {
-                const refNode = targets.nodes[0]?.node;
+                const refNode = targets.nodes[0]?.node || null;
                 dragState = {
                     groupMove: true,
+                    anchorNode: refNode,
                     anchorX0: refNode ? refNode.x : 0,
                     anchorY0: refNode ? refNode.y : 0,
                     lockX: false,
@@ -418,6 +504,7 @@ canvasWrap.onmousedown = ev => {
                     oy: py - (refNode ? refNode.y : 0),
                     items: targets.nodes,
                     seqRels: targets.seqRels,
+                    snapGuides: [],
                     snapshot: JSON.stringify(AppState.project),
                     moved: false
                 };
@@ -448,7 +535,8 @@ canvasWrap.onmousemove = ev => {
         const hostRef = resolveSequenceHostRef(diagram, null, px, py, 80);
         const hostNode = hostRef && findNode(hostRef);
         if (hostNode) {
-            previewPos = [hostNode.x + hostNode.w / 2 - 5, Math.max(hostNode.y + hostNode.h + 10, snapToGrid(py))];
+            const [hw, hh] = getNodeDimensions(hostNode);
+            previewPos = [hostNode.x + hw / 2 - 5, Math.max(hostNode.y + hh + 10, snapToGrid(py))];
         } else {
             previewPos = getCenteredPlacementPos('Activation', px, py);
         }
@@ -466,11 +554,22 @@ canvasWrap.onmouseleave = () => {
 };
 
 function updateGroupDrag(diagram, px, py) {
-    const nx = dragState.lockX ? dragState.anchorX0 : snapToGrid(px - dragState.ox);
-    const ny = snapToGrid(py - dragState.oy);
-    const dx = nx - dragState.anchorX0;
-    const dy = ny - dragState.anchorY0;
-    if (dx === 0 && dy === 0 && !dragState.moved) return;
+    const rawX = dragState.lockX ? dragState.anchorX0 : snapToGrid(px - dragState.ox);
+    const rawY = snapToGrid(py - dragState.oy);
+
+    // Középpontokhoz igazítás a grid mellett
+    const snapResult = dragState.lockX
+        ? { x: rawX, y: rawY, guides: [] }
+        : computeCenterSnap(diagram, dragState.items, rawX, rawY, dragState.anchorNode);
+
+    dragState.snapGuides = snapResult.guides;
+    const dx = snapResult.x - dragState.anchorX0;
+    const dy = snapResult.y - dragState.anchorY0;
+
+    if (dx === 0 && dy === 0 && !dragState.moved) {
+        renderCanvas();
+        return;
+    }
 
     let changed = false;
     const movedNodeRefs = new Set();
@@ -510,8 +609,8 @@ function updateGroupDrag(diagram, px, py) {
         });
     }
 
-    if (changed) {
-        dragState.moved = true;
+    if (changed || dragState.snapGuides.length > 0) {
+        if (changed) dragState.moved = true;
         renderCanvas();
     }
 }
@@ -536,14 +635,12 @@ document.onmousemove = ev => {
         const minY = Math.min(marqueeState.y0, marqueeState.y1);
         const maxY = Math.max(marqueeState.y0, marqueeState.y1);
 
+        // Legalább 80%-os lefedettség szükséges a kijelöléshez
         const insideNodeRefs = diagram.nodes
-            .filter(n => {
-                const [w, h] = getNodeDimensions(n);
-                return n.x >= minX && n.x + w <= maxX && n.y >= minY && n.y + h <= maxY;
-            })
+            .filter(n => isNodeCoveredByBox(n, minX, minY, maxX, maxY, 0.8))
             .map(n => n.ref);
 
-        const insideEdgeIds = getEdgesInsideBox(diagram, minX, minY, maxX, maxY);
+        const insideEdgeIds = getEdgesInsideBox(diagram, minX, minY, maxX, maxY, 0.8);
         setSelection([...marqueeState.baseSelection, ...insideNodeRefs, ...insideEdgeIds]);
         renderCanvas();
         return;
@@ -585,8 +682,10 @@ document.onmousemove = ev => {
         renderCanvas();
     } else if (dragState.isResize) {
         const n = dragState.node;
-        const w = Math.max(60, snapToGrid(px - n.x));
-        const h = Math.max(40, snapToGrid(py - n.y));
+        const el = AppState.project.els[n.ref];
+        const [minW, minH] = getMinTextDimensions(el);
+        const w = Math.max(minW, 24, snapToGrid(px - n.x));
+        const h = Math.max(minH, 8, snapToGrid(py - n.y));
         if (w !== n.w || h !== n.h) {
             n.w = w;
             n.h = h;
