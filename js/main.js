@@ -1,9 +1,9 @@
 /**
- * Indítás
+ * Alkalmazás indítása és rétegek összekötése
  */
 
-S = sample();
+AppState.onChange = refreshUI;
+AppState.project = createSampleProject();
+AppState.currentDiagramId = AppState.project.ds[0].id;
 
-cur = S.ds[0].id;
-
-refresh();
+refreshUI(true);

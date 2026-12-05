@@ -1,9 +1,9 @@
 /**
- * Konfiguráció: elemtípusok, diagramtípusok, méretek, kapcsolatstílusok
+ * Konfiguráció: elemtípusok, diagramtípusok, alapméretek, kapcsolatstílusok
  */
 
-// magyar megnevezések
-const L = {
+// Magyar megnevezések
+const LABELS = {
     Class: 'Osztály', Interface: 'Interfész', Enum: 'Felsorolás', Note: 'Jegyzet',
     Actor: 'Szereplő', UseCase: 'Használati eset', System: 'Rendszerhatár',
     Lifeline: 'Életvonal', Fragment: 'Kombinált töredék (alt, loop…)',
@@ -17,17 +17,32 @@ const L = {
     Reply: 'Válasz', Create: 'Create', Self: 'Önhívás', Flow: 'Vezérlés', Transition: 'Átmenet'
 };
 
-// diagramtípusonként engedélyezett csomópont- (n) és kapcsolattípusok (r)
-const DT = {
-    class: { n: ['Class', 'Interface', 'Enum', 'Note'], r: ['Association', 'Aggregation', 'Composition', 'Generalization', 'Realization', 'Dependency'] },
-    usecase: { n: ['Actor', 'UseCase', 'System'], r: ['Association', 'Include', 'Extend', 'Generalization'] },
-    sequence: { n: ['Lifeline', 'Actor', 'Fragment'], r: ['Sync', 'Async', 'Reply', 'Create', 'Self'] },
-    activity: { n: ['Swimlane', 'Initial', 'Action', 'Decision', 'Fork', 'Final', 'FlowFinal', 'Object'], r: ['Flow'] },
-    state: { n: ['Initial', 'State', 'CState', 'Choice', 'Fork', 'HistoryS', 'HistoryD', 'Final'], r: ['Transition'] }
+// Diagramtípusonként engedélyezett csomópont- (nodes) és kapcsolattípusok (relations)
+const DIAGRAM_RULES = {
+    class: {
+        nodes: ['Class', 'Interface', 'Enum', 'Note'],
+        relations: ['Association', 'Aggregation', 'Composition', 'Generalization', 'Realization', 'Dependency']
+    },
+    usecase: {
+        nodes: ['Actor', 'UseCase', 'System'],
+        relations: ['Association', 'Include', 'Extend', 'Generalization']
+    },
+    sequence: {
+        nodes: ['Lifeline', 'Actor', 'Fragment'],
+        relations: ['Sync', 'Async', 'Reply', 'Create', 'Self']
+    },
+    activity: {
+        nodes: ['Swimlane', 'Initial', 'Action', 'Decision', 'Fork', 'Final', 'FlowFinal', 'Object'],
+        relations: ['Flow']
+    },
+    state: {
+        nodes: ['Initial', 'State', 'CState', 'Choice', 'Fork', 'HistoryS', 'HistoryD', 'Final'],
+        relations: ['Transition']
+    }
 };
 
-// alapméretek [szélesség, magasság]
-const SZ = {
+// Alapméretek [szélesség, magasság]
+const DEFAULT_SIZES = {
     Initial: [24, 24], Final: [30, 30], FlowFinal: [30, 30], Decision: [44, 44], Choice: [40, 40],
     Fork: [120, 8], Action: [130, 44], State: [150, 64], Object: [100, 40], Actor: [50, 84],
     UseCase: [140, 58], System: [400, 320], Lifeline: [120, 34], Note: [130, 60],
@@ -35,27 +50,29 @@ const SZ = {
     Fragment: [320, 160], Swimlane: [640, 150], CState: [320, 200], HistoryS: [30, 30], HistoryD: [30, 30]
 };
 
-// névtelen típusok (nem kap audit-figyelmeztetést)
-const NN = new Set(['Initial', 'Final', 'FlowFinal', 'Fork', 'Choice', 'Decision', 'Fragment', 'HistoryS', 'HistoryD']);
+// Kategóriák (halmazok a gyors lekérdezéshez)
+const NAMELESS_TYPES = new Set(['Initial', 'Final', 'FlowFinal', 'Fork', 'Choice', 'Decision', 'Fragment', 'HistoryS', 'HistoryD']);
+const CLASS_LIKE_TYPES = new Set(['Class', 'Interface', 'Enum']);
+const RESIZABLE_TYPES = new Set(['System', 'Fragment', 'Swimlane', 'CState']);
+const CONTAINER_TYPES = new Set(['System', 'Swimlane', 'CState']);
+const BACKGROUND_TYPES = new Set(['System', 'Swimlane', 'CState', 'Fragment']);
+const CENTER_PORT_TYPES = new Set(['Initial', 'Final', 'FlowFinal', 'Decision', 'Choice', 'UseCase', 'Actor', 'HistoryS', 'HistoryD']);
 
-// osztályszerű típusok (3 rekeszes doboz)
-const CL = new Set(['Class', 'Interface', 'Enum']);
-
-// átméretezhető típusok (jobb alsó sarokban fogantyú)
-const RS = new Set(['System', 'Fragment', 'Swimlane', 'CState']);
-
-// konténerek: a rajtuk belüli elemek velük együtt mozognak / alájuk rajzolódnak
-const CT = new Set(['System', 'Swimlane', 'CState']);
-const CTS = new Set(['System', 'Swimlane', 'CState', 'Fragment']);
-
-// nem téglalap alakú csomópontok: a nyilak csak az oldal közepére érkezhetnek
-const NS = new Set(['Initial', 'Final', 'FlowFinal', 'Decision', 'Choice', 'UseCase', 'Actor', 'HistoryS', 'HistoryD']);
-
-// kapcsolatok stílusa: e/s = nyílhegy a cél/forrás végén, d = szaggatott, st = sztereotípia
-const ES = {
-    Association: { e: 'open' }, Aggregation: { s: 'dia', e: 'open' }, Composition: { s: 'diaf', e: 'open' },
-    Generalization: { e: 'tri' }, Realization: { e: 'tri', d: 1 }, Dependency: { e: 'open', d: 1 },
-    Include: { e: 'open', d: 1, st: 'include' }, Extend: { e: 'open', d: 1, st: 'extend' },
-    Sync: { e: 'trif' }, Async: { e: 'open' }, Reply: { e: 'open', d: 1 }, Create: { e: 'open', d: 1, st: 'create' }, Self: { e: 'trif' },
-    Flow: { e: 'open' }, Transition: { e: 'open' }
+// Kapcsolatok vizuális stílusa: end/start = nyílhegy, dashed = szaggatott, stereo = sztereotípia
+const EDGE_STYLES = {
+    Association: { end: 'open' },
+    Aggregation: { start: 'dia', end: 'open' },
+    Composition: { start: 'diaf', end: 'open' },
+    Generalization: { end: 'tri' },
+    Realization: { end: 'tri', dashed: true },
+    Dependency: { end: 'open', dashed: true },
+    Include: { end: 'open', dashed: true, stereo: 'include' },
+    Extend: { end: 'open', dashed: true, stereo: 'extend' },
+    Sync: { end: 'trif' },
+    Async: { end: 'open' },
+    Reply: { end: 'open', dashed: true },
+    Create: { end: 'open', dashed: true, stereo: 'create' },
+    Self: { end: 'trif' },
+    Flow: { end: 'open' },
+    Transition: { end: 'open' }
 };

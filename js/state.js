@@ -1,258 +1,279 @@
 /**
- * Alkalmazásállapot, undo/redo és modellműveletek (a modell egyetlen igazságforrása: S)
+ * Alkalmazásállapot, Undo/Redo és tiszta modellműveletek (SRP: UI-független domain logika)
  */
 
-// S = a teljes projekt {els, rels, ds}; cur = aktuális diagram; tool = kiválasztott paletta-eszköz; sel = kijelölt modellelem/kapcsolat id-ja
-let S;
-let cur;
-let hist = [];
-let fut = [];
-let tool = null;
-let pend = null;
-let sel = null;
-// nézet: eltolás (x, y) és nagyítás (z); nem része a modellnek
-let view = { x: 20, y: 20, z: 1 };
-let drag = null;
-
-// aktuális diagram
-const cd = () => S.ds.find(d => d.id === cur);
-const nd = r => cd().nodes.find(n => n.ref === r);
-
-// a szabályoknak megfelelő kapcsolatok felvétele a diagramra, ha mindkét végük látható
-function SY(s, d, f) {
-    for (const r of Object.values(s.rels)) {
-        if (f(r) && DT[d.type].r.includes(r.t) && d.nodes.some(n => n.ref === r.a) && d.nodes.some(n => n.ref === r.b) && !d.edges.some(x => x.ref === r.id)) {
-            d.edges.push({ ref: r.id });
-        }
-    }
-}
-
-// módosítás undo-pillanatképpel: minden változtatás ezen megy át
-function commit(f) {
-    const s = JSON.stringify(S);
-    f();
-    hist.push(s);
-    fut = [];
-    refresh();
-}
-
-// érvényes aktuális diagram biztosítása
-function fix() {
-    if (!S.ds.find(d => d.id === cur)) {
-        cur = S.ds[0] && S.ds[0].id;
-    }
-}
-
-// visszavonás
-function undo() {
-    if (!hist.length) {
-        return;
-    }
-    fut.push(JSON.stringify(S));
-    S = JSON.parse(hist.pop());
-    fix();
-    refresh();
-}
-
-// újra
-function redo() {
-    if (!fut.length) {
-        return;
-    }
-    hist.push(JSON.stringify(S));
-    S = JSON.parse(fut.pop());
-    fix();
-    refresh();
-}
-
-// új, üres projekt (névvel)
-function newP() {
-    const n = prompt('Az új projekt neve (a jelenlegi projekt bezárul, előtte mentsd!):', 'Új projekt');
-    if (!n || !n.trim()) return;
-    const d = { id: uid(), type: 'class', name: 'Osztálydiagram', nodes: [], edges: [] };
-    S = { name: n.trim(), els: {}, rels: {}, ds: [d] };
-    cur = d.id;
-    hist = [];
-    fut = [];
-    tool = pend = sel = null;
-    lastCur = null;
-    refresh();
-}
-
-// új diagram
-function newD(t, n) {
-    t = typeof t === 'string' ? t : $('nt').value;
-    n = n || prompt('Diagram neve:', 'Új diagram');
-    if (!n || !n.trim()) {
-        return;
-    }
-    commit(() => {
-        const d = { id: uid(), type: t, name: n.trim(), nodes: [], edges: [] };
-        S.ds.push(d);
-        cur = d.id;
-    });
-}
-
-// projekt mentése JSON-ba
-function save() {
-    dl(JSON.stringify(S, null, 1), (S.name || 'projekt') + '.json', 'application/json');
-}
-
-// projekt betöltése JSON-ból
-$('fi').onchange = e => {
-    const f = e.target.files[0];
-    if (!f) {
-        return;
-    }
-    f.text().then(t => {
-        e.target.value = '';
-        try {
-            const o = JSON.parse(t);
-            if (!o || typeof o.els !== 'object' || !Array.isArray(o.ds) || !o.ds.length) {
-                throw 0;
-            }
-            o.rels = o.rels || {};
-            hist.push(JSON.stringify(S));
-            S = o;
-            lastCur = null;
-            fix();
-            refresh();
-        }
-        catch (x) {
-            alert('Érvénytelen projektfájl');
-        }
-    });
+const AppState = {
+    project: null,          // { name, els, rels, ds }
+    currentDiagramId: null, // aktuális diagram azonosítója
+    history: [],            // undo verem (JSON pillanatképek)
+    future: [],             // redo verem
+    activeTool: null,       // kiválasztott paletta-eszköz
+    pendingSourceId: null,  // kapcsolatrajzolás első végpontja
+    selectedId: null,       // kijelölt modellelem vagy kapcsolat azonosítója
+    view: { x: 20, y: 20, z: 1 }, // nézet eltolása és nagyítása
+    onChange: () => {}      // feliratkozó értesítése (Observer minta)
 };
 
-// gombos nagyítás a vászon közepe körül
-function zm(k) {
-    zoomAt(cw.clientWidth / 2, cw.clientHeight / 2, 1 + k);
+// Aktuális diagram és csomópont lekérdezése
+const currentDiagram = () => AppState.project.ds.find(d => d.id === AppState.currentDiagramId);
+const findNode = elementId => currentDiagram()?.nodes.find(n => n.ref === elementId);
+
+// Szabályos kapcsolatok szinkronizálása a diagramra, ha mindkét végpont látható
+function syncEdges(project, diagram, predicate) {
+    const allowedRels = DIAGRAM_RULES[diagram.type]?.relations || [];
+    for (const rel of Object.values(project.rels)) {
+        if (
+            predicate(rel) &&
+            allowedRels.includes(rel.t) &&
+            diagram.nodes.some(n => n.ref === rel.a) &&
+            diagram.nodes.some(n => n.ref === rel.b) &&
+            !diagram.edges.some(e => e.ref === rel.id)
+        ) {
+            diagram.edges.push({ ref: rel.id });
+        }
+    }
 }
 
-// Del: elrejtés a diagramról (a modellben marad)
-function mask() {
-    if (!sel) {
-        return;
+// Módosítás végrehajtása Undo-pillanatképpel (Command / Memento minta)
+function commit(mutator) {
+    if (typeof flushPendingPropEdit === 'function') {
+        flushPendingPropEdit();
     }
+    const snapshot = JSON.stringify(AppState.project);
+    mutator();
+    AppState.history.push(snapshot);
+    AppState.future = [];
+    AppState.onChange();
+}
+
+// Érvényes aktuális diagram biztosítása
+function ensureValidDiagram() {
+    if (!AppState.project.ds.find(d => d.id === AppState.currentDiagramId)) {
+        AppState.currentDiagramId = AppState.project.ds[0]?.id || null;
+    }
+}
+
+// Visszavonás (Undo)
+function undo() {
+    if (typeof flushPendingPropEdit === 'function') flushPendingPropEdit();
+    if (!AppState.history.length) return;
+    AppState.future.push(JSON.stringify(AppState.project));
+    AppState.project = JSON.parse(AppState.history.pop());
+    AppState.activeTool = null;
+    AppState.pendingSourceId = null;
+    ensureValidDiagram();
+    AppState.onChange();
+}
+
+// Újra (Redo)
+function redo() {
+    if (typeof flushPendingPropEdit === 'function') flushPendingPropEdit();
+    if (!AppState.future.length) return;
+    AppState.history.push(JSON.stringify(AppState.project));
+    AppState.project = JSON.parse(AppState.future.pop());
+    AppState.activeTool = null;
+    AppState.pendingSourceId = null;
+    ensureValidDiagram();
+    AppState.onChange();
+}
+
+// Új projekt inicializálása
+function initProject(name) {
+    const firstDiagram = { id: uid(), type: 'class', name: 'Osztálydiagram', nodes: [], edges: [] };
+    AppState.project = { name: name.trim(), els: {}, rels: {}, ds: [firstDiagram] };
+    AppState.currentDiagramId = firstDiagram.id;
+    AppState.history = [];
+    AppState.future = [];
+    AppState.activeTool = null;
+    AppState.pendingSourceId = null;
+    AppState.selectedId = null;
+    AppState.onChange(true);
+}
+
+// Projekt betöltése és validálása JSON szövegből
+function loadProjectFromJson(jsonText) {
+    const parsed = JSON.parse(jsonText);
+    if (!parsed || typeof parsed.els !== 'object' || Array.isArray(parsed.els) || !Array.isArray(parsed.ds) || !parsed.ds.length) {
+        throw new Error('Hibás projektszerkezet.');
+    }
+    parsed.rels = (parsed.rels && typeof parsed.rels === 'object' && !Array.isArray(parsed.rels)) ? parsed.rels : {};
+    parsed.name = String(parsed.name || 'Importált projekt');
+    parsed.ds.forEach(d => {
+        if (!d.id || !DIAGRAM_RULES[d.type]) {
+            throw new Error('Ismeretlen diagramtípus.');
+        }
+        d.nodes = Array.isArray(d.nodes) ? d.nodes.filter(n => parsed.els[n.ref]) : [];
+        d.edges = Array.isArray(d.edges) ? d.edges.filter(x => parsed.rels[x.ref]) : [];
+    });
+
+    if (typeof flushPendingPropEdit === 'function') flushPendingPropEdit();
+    AppState.history.push(JSON.stringify(AppState.project));
+    AppState.future = [];
+    AppState.project = parsed;
+    AppState.activeTool = null;
+    AppState.pendingSourceId = null;
+    AppState.selectedId = null;
+    ensureValidDiagram();
+    AppState.onChange(true);
+}
+
+// Új diagram hozzáadása
+function createDiagram(type, name) {
     commit(() => {
-        const d = cd();
-        d.nodes = d.nodes.filter(n => n.ref !== sel);
-        d.edges = d.edges.filter(x => x.ref !== sel && S.rels[x.ref] && nd(S.rels[x.ref].a) && nd(S.rels[x.ref].b));
+        const diagram = { id: uid(), type, name: name.trim(), nodes: [], edges: [] };
+        AppState.project.ds.push(diagram);
+        AppState.currentDiagramId = diagram.id;
     });
 }
 
-// Shift+Del: törlés a teljes modellből
-function del() {
-    if (!sel || !(S.els[sel] || S.rels[sel]) || !confirm('Törlöd a teljes modellből (minden diagramról)?')) {
-        return;
-    }
+// Diagram törlése (a modellelemek megmaradnak)
+function removeCurrentDiagram() {
     commit(() => {
-        if (S.els[sel]) {
-            delete S.els[sel];
-            for (const r of Object.values(S.rels)) {
-                if (r.a === sel || r.b === sel) {
-                    delete S.rels[r.id];
+        AppState.project.ds = AppState.project.ds.filter(d => d.id !== AppState.currentDiagramId);
+        AppState.currentDiagramId = AppState.project.ds[0].id;
+    });
+}
+
+// Elrejtés a diagramról (Del)
+function hideSelectedFromDiagram() {
+    const id = AppState.selectedId;
+    if (!id) return;
+    commit(() => {
+        const diagram = currentDiagram();
+        const rel = AppState.project.rels[id];
+        if (diagram.type === 'sequence' && rel && rel.t === 'Create') {
+            const targetNode = findNode(rel.b);
+            if (targetNode) targetNode.y = 40;
+        }
+        diagram.nodes = diagram.nodes.filter(n => n.ref !== id);
+        diagram.edges = diagram.edges.filter(x => {
+            const r = AppState.project.rels[x.ref];
+            return x.ref !== id && r && findNode(r.a) && findNode(r.b);
+        });
+    });
+}
+
+// Végleges törlés a teljes modellből (Shift+Del)
+function deleteSelectedFromModel() {
+    const id = AppState.selectedId;
+    if (!id || !(AppState.project.els[id] || AppState.project.rels[id])) return;
+    commit(() => {
+        if (AppState.project.els[id]) {
+            delete AppState.project.els[id];
+            for (const rel of Object.values(AppState.project.rels)) {
+                if (rel.a === id || rel.b === id) {
+                    delete AppState.project.rels[rel.id];
                 }
             }
+        } else {
+            const rel = AppState.project.rels[id];
+            if (rel && rel.t === 'Create') {
+                AppState.project.ds.forEach(d => {
+                    if (d.type === 'sequence') {
+                        const targetNode = d.nodes.find(n => n.ref === rel.b);
+                        if (targetNode) targetNode.y = 40;
+                    }
+                });
+            }
+            delete AppState.project.rels[id];
         }
-        else {
-            delete S.rels[sel];
-        }
-        S.ds.forEach(d => {
-            d.nodes = d.nodes.filter(n => S.els[n.ref]);
-            d.edges = d.edges.filter(x => S.rels[x.ref]);
+        AppState.project.ds.forEach(d => {
+            d.nodes = d.nodes.filter(n => AppState.project.els[n.ref]);
+            d.edges = d.edges.filter(x => AppState.project.rels[x.ref]);
         });
-        sel = null;
+        AppState.selectedId = null;
     });
 }
 
-// F2 / dupla kattintás: átnevezés
-function ren() {
-    const o = S.els[sel] || S.rels[sel];
-    if (!o) {
+// Új modellelem és diagram-csomópont létrehozása
+function createElement(type, x, y, extra = {}) {
+    commit(() => {
+        const id = uid();
+        const diagram = currentDiagram();
+        const defaultName = NAMELESS_TYPES.has(type) ? '' : (type === 'Note' ? 'Megjegyzés' : LABELS[type]);
+        const element = Object.assign(
+            { id, t: type, n: defaultName },
+            type === 'Fragment' ? { op: 'alt' } : {},
+            extra
+        );
+        AppState.project.els[id] = element;
+
+        const node = {
+            id: uid(),
+            ref: id,
+            x,
+            y: diagram.type === 'sequence' && type === 'Actor' ? 20 : y,
+            w: DEFAULT_SIZES[type][0],
+            h: DEFAULT_SIZES[type][1]
+        };
+
+        // Úszósávok egymás alá rendezése
+        const lanes = diagram.nodes.filter(q => AppState.project.els[q.ref]?.t === 'Swimlane');
+        if (type === 'Swimlane' && lanes.length) {
+            node.x = lanes[0].x;
+            node.w = lanes[0].w;
+            node.y = Math.max(...lanes.map(q => q.y + q.h));
+        }
+
+        diagram.nodes.push(node);
+        syncEdges(AppState.project, diagram, r => r.a === id || r.b === id);
+        AppState.selectedId = id;
+    });
+}
+
+// Meglévő modellelem elhelyezése az aktuális diagramon
+function placeExistingElement(elementId, x, y) {
+    const element = AppState.project.els[elementId];
+    const diagram = currentDiagram();
+    if (!element || !diagram || diagram.nodes.some(n => n.ref === elementId)) return;
+
+    if (diagram.type === 'sequence' && element.t === 'Class') {
+        createElement('Lifeline', x, 40, { n: element.n.toLowerCase(), tr: elementId });
         return;
     }
-    const k = S.els[sel] ? 'n' : 'l';
-    const v = prompt('Új név / címke:', o[k] || '');
-    if (v !== null) {
-        commit(() => o[k] = v.trim());
+    if (!DIAGRAM_RULES[diagram.type].nodes.includes(element.t)) return;
+
+    commit(() => {
+        const nodeY = (diagram.type === 'sequence' && element.t === 'Actor') ? 20 : y;
+        diagram.nodes.push({
+            id: uid(),
+            ref: elementId,
+            x,
+            y: nodeY,
+            w: DEFAULT_SIZES[element.t][0],
+            h: DEFAULT_SIZES[element.t][1]
+        });
+        syncEdges(AppState.project, diagram, r => r.a === elementId || r.b === elementId);
+        AppState.selectedId = elementId;
+    });
+}
+
+// Új kapcsolat létrehozása
+function createRelation(type, sourceId, targetId) {
+    commit(() => {
+        const id = uid();
+        const diagram = currentDiagram();
+        const rel = { id, t: type, a: sourceId, b: targetId, l: '' };
+        if (diagram.type === 'sequence') {
+            const ys = diagram.edges.map(x => AppState.project.rels[x.ref]).filter(Boolean).map(q => (q.y || 130) + 44);
+            rel.y = Math.max(130, ...ys);
+            if (type === 'Create') {
+                const targetNode = findNode(targetId);
+                if (targetNode) targetNode.y = rel.y - 17;
+            }
+        }
+        AppState.project.rels[id] = rel;
+        syncEdges(AppState.project, diagram, q => q.id === id);
+        AppState.selectedId = id;
+    });
+}
+
+// Fork/Join forgatása
+function rotateSelectedFork() {
+    const node = findNode(AppState.selectedId);
+    if (node) {
+        commit(() => {
+            [node.w, node.h] = [node.h, node.w];
+        });
     }
-}
-
-// új modellelem + csomópont létrehozása (az új úszósáv az előzők alá kerül)
-function addEl(t, x, y, extra) {
-    commit(() => {
-        const id = uid(), d = cd();
-        const e = Object.assign({ id, t, n: NN.has(t) ? '' : (t === 'Note' ? 'Megjegyzés' : L[t]) }, t === 'Fragment' ? { op: 'alt' } : {}, extra);
-        S.els[id] = e;
-        const n = { id: uid(), ref: id, x: sn(x), y: sn(y), w: SZ[t][0], h: SZ[t][1] };
-        const lanes = d.nodes.filter(q => S.els[q.ref].t === 'Swimlane');
-        if (t === 'Swimlane' && lanes.length) {
-            n.x = lanes[0].x;
-            n.w = lanes[0].w;
-            n.y = Math.max(...lanes.map(q => q.y + q.h));
-        }
-        d.nodes.push(n);
-        SY(S, d, r => r.a === id || r.b === id);
-        sel = id;
-    });
-}
-
-// új kapcsolat létrehozása (szekvenciadiagramon az üzenet y pozíciót kap)
-function addRel(t, a, b) {
-    commit(() => {
-        const id = uid(), d = cd(), r = { id, t, a, b, l: '' };
-        if (d.type === 'sequence') {
-            const ys = d.edges.map(x => S.rels[x.ref]).filter(Boolean).map(q => (q.y || 130) + 44);
-            r.y = Math.max(130, ...ys);
-            if (t === 'Create') { const n = nd(b); if (n) n.y = r.y - 17; }
-        }
-        S.rels[id] = r;
-        SY(S, d, q => q.id === id);
-        sel = id;
-    });
-}
-
-// nagyítás egy képernyőpont körül
-function zoomAt(mx, my, f) {
-    const z = Math.min(3, Math.max(0.2, view.z * f));
-    view.x = mx - (mx - view.x) * z / view.z;
-    view.y = my - (my - view.y) * z / view.z;
-    view.z = z;
-    cw.innerHTML = svgMarkup();
-}
-
-// a nézet illesztése az elemek által elfoglalt területhez
-function fit() {
-    if (!cd().nodes.length) { view = { x: 20, y: 20, z: 1 }; return; }
-    const b = bounds(cd()), W = cw.clientWidth || 800, H = cw.clientHeight || 500, z = Math.min(1, W / b.w, H / b.h);
-    view = { z, x: (W - b.w * z) / 2 - b.x * z, y: (H - b.h * z) / 2 - b.y * z };
-}
-
-// fork/join forgatása (vízszintes ↔ függőleges)
-function rot() {
-    const n = nd(sel);
-    if (n) commit(() => { [n.w, n.h] = [n.h, n.w]; });
-}
-
-// projekt átnevezése
-function renP() {
-    const v = prompt('A projekt új neve:', S.name);
-    if (v && v.trim()) commit(() => { S.name = v.trim(); });
-}
-
-// diagram átnevezése (alapból az aktuálisé)
-function renD(id) {
-    const d = S.ds.find(q => q.id === id) || cd(), v = prompt('A diagram új neve:', d.name);
-    if (v && v.trim()) commit(() => { d.name = v.trim(); });
-}
-
-// diagram törlése (a modellelemek megmaradnak a modellben)
-function delD() {
-    if (S.ds.length < 2) { alert('Legalább egy diagramnak maradnia kell.'); return; }
-    if (!confirm('Törlöd a(z) „' + cd().name + '” diagramot? A modellelemek a modellben megmaradnak.')) return;
-    commit(() => {
-        S.ds = S.ds.filter(q => q.id !== cur);
-        cur = S.ds[0].id;
-    });
 }
