@@ -25,7 +25,14 @@ function promptRenameDiagram(diagramId) {
 }
 
 function promptNewProject() {
-    const name = prompt('Az új projekt neve (a jelenlegi projekt bezárul, előtte mentsd!):', 'Új projekt');
+    if (hasProjectContent()) {
+        const confirmed = confirm(
+            'Figyelem! A jelenlegi projekt automatikus mentése el fog veszni, és nem állítható vissza.\n' +
+            'Biztosan új projektet kezdesz?'
+        );
+        if (!confirmed) return;
+    }
+    const name = prompt('Az új projekt neve:', 'Új projekt');
     if (name && name.trim()) {
         initProject(name);
     }
@@ -99,6 +106,16 @@ $('gr').onchange = () => refreshUI();
 $('fi').onchange = ev => {
     const file = ev.target.files[0];
     if (!file) return;
+    if (hasProjectContent()) {
+        const confirmed = confirm(
+            'Figyelem! A jelenlegi projekt automatikus mentése el fog veszni a fájl megnyitásával.\n' +
+            'Biztosan betöltöd a kiválasztott projektet?'
+        );
+        if (!confirmed) {
+            ev.target.value = '';
+            return;
+        }
+    }
     file.text().then(text => {
         ev.target.value = '';
         try {
@@ -218,6 +235,7 @@ $('ex').onclick = ev => {
         AppState.activeTool = null;
         AppState.pendingSourceId = null;
         previewPos = null;
+        saveProjectState();
     } else if (item.dataset.id) {
         AppState.selectedId = item.dataset.id;
     }
@@ -238,6 +256,7 @@ function flushPendingPropEdit() {
         if (propSnapshot !== JSON.stringify(AppState.project)) {
             AppState.history.push(propSnapshot);
             AppState.future = [];
+            saveProjectState();
         }
         propSnapshot = null;
     }
@@ -256,7 +275,10 @@ function renderPropertiesPanel() {
 
     let html = '';
     if (el) {
-        html = `<b>${LABELS[el.t]}</b>` + inputField(el, 'n', 'Név');
+        html = `<b>${LABELS[el.t]}</b>`;
+        if (el.t !== 'Activation') {
+            html += inputField(el, 'n', 'Név');
+        }
         if (el.t === 'Class') {
             html += `<label><input type="checkbox" data-o="${el.id}" data-k="ab" ${el.ab ? 'checked' : ''}> Absztrakt</label>`;
         }
@@ -293,9 +315,12 @@ function renderPropertiesPanel() {
         const ops = targetEl && targetEl.tr && AppState.project.els[targetEl.tr]
             ? splitLines(AppState.project.els[targetEl.tr].op).map(o => o.replace(/^[+\-#~]\s*/, ''))
             : [];
-        const labelTitle = rel.t === 'Transition' ? 'esemény [őr] / művelet' : rel.t === 'Flow' ? 'Őr [feltétel]' : 'Címke / üzenet';
+        const labelTitle = rel.t === 'Transition' ? 'esemény [őr] / művelet' : rel.t === 'Flow' ? 'Őr [feltétel]' : rel.t === 'ObjectFlow' ? 'Adat / címke (középen)' : 'Címke / üzenet';
         html += `<label>${labelTitle}<input data-o="${rel.id}" data-k="l" value="${escapeHtml(rel.l)}" list="ol"></label>` +
                 `<datalist id="ol">${ops.map(o => `<option value="${escapeHtml(o)}">`).join('')}</datalist>`;
+        if (rel.t === 'ObjectFlow') {
+            html += inputField(rel, 'pa', 'Forrás pin címke') + inputField(rel, 'pb', 'Cél pin címke');
+        }
         if (['Association', 'Aggregation', 'Composition'].includes(rel.t)) {
             html += inputField(rel, 'ma', 'Multiplicitás (forrás)') + inputField(rel, 'mb', 'Multiplicitás (cél)');
         }
@@ -341,6 +366,7 @@ $('pr').oninput = ev => {
     const obj = AppState.project.els[input.dataset.o] || AppState.project.rels[input.dataset.o];
     if (obj) {
         obj[input.dataset.k] = input.value;
+        saveProjectState();
         canvasWrap.innerHTML = renderDiagramSvg();
         renderExplorerTree();
     }
@@ -386,6 +412,10 @@ function refreshUI(forceFit = false) {
         : AppState.pendingSourceId
             ? 'Válaszd ki a cél elemet…'
             : AppState.activeTool
-                ? (DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool) ? 'Kattints a vászonra az elhelyezéshez' : 'Kattints a forrás elemre')
+                ? (AppState.activeTool === 'Activation'
+                    ? 'Kattints egy életvonalra vagy szereplőre az aktivációs sáv elhelyezéséhez'
+                    : DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool)
+                        ? 'Kattints a vászonra az elhelyezéshez'
+                        : 'Kattints a forrás elemre')
                 : '';
 }

@@ -2,6 +2,8 @@
  * Alkalmazásállapot, Undo/Redo és tiszta modellműveletek (SRP: UI-független domain logika)
  */
 
+const STORAGE_KEY = 'uml_editor_autosave_v1';
+
 const AppState = {
     project: null,          // { name, els, rels, ds }
     currentDiagramId: null, // aktuális diagram azonosítója
@@ -17,6 +19,50 @@ const AppState = {
 // Aktuális diagram és csomópont lekérdezése
 const currentDiagram = () => AppState.project?.ds.find(d => d.id === AppState.currentDiagramId) || null;
 const findNode = elementId => currentDiagram()?.nodes.find(n => n.ref === elementId);
+
+// Van-e érdemi tartalom a jelenlegi projektben
+function hasProjectContent() {
+    const p = AppState.project;
+    return Boolean(p && (p.ds.length > 0 || Object.keys(p.els).length > 0));
+}
+
+// Projekt állapotának automatikus mentése a böngészőbe
+function saveProjectState() {
+    try {
+        localStorage.setItem(STORAGE_KEY, JSON.stringify({
+            project: AppState.project,
+            currentDiagramId: AppState.currentDiagramId
+        }));
+    } catch (e) {
+        console.warn('Automatikus mentés sikertelen:', e);
+    }
+}
+
+// Mentett projekt visszatöltése induláskor
+function loadSavedProjectState() {
+    try {
+        const raw = localStorage.getItem(STORAGE_KEY);
+        if (!raw) return false;
+        const parsed = JSON.parse(raw);
+        if (parsed && parsed.project && typeof parsed.project.els === 'object' && Array.isArray(parsed.project.ds)) {
+            parsed.project.rels = (parsed.project.rels && typeof parsed.project.rels === 'object' && !Array.isArray(parsed.project.rels)) ? parsed.project.rels : {};
+            parsed.project.name = String(parsed.project.name || 'Új projekt');
+            AppState.project = parsed.project;
+            AppState.currentDiagramId = parsed.currentDiagramId || null;
+            AppState.history = [];
+            AppState.future = [];
+            AppState.activeTool = null;
+            AppState.pendingSourceId = null;
+            AppState.selectedId = null;
+            ensureValidDiagram();
+            AppState.onChange(true);
+            return true;
+        }
+    } catch (e) {
+        console.warn('Mentett projekt betöltése sikertelen:', e);
+    }
+    return false;
+}
 
 // Szabályos kapcsolatok szinkronizálása a diagramra, ha mindkét végpont látható
 function syncEdges(project, diagram, predicate) {
@@ -44,6 +90,7 @@ function commit(mutator) {
     mutator();
     AppState.history.push(snapshot);
     AppState.future = [];
+    saveProjectState();
     AppState.onChange();
 }
 
@@ -63,6 +110,7 @@ function undo() {
     AppState.activeTool = null;
     AppState.pendingSourceId = null;
     ensureValidDiagram();
+    saveProjectState();
     AppState.onChange();
 }
 
@@ -75,6 +123,7 @@ function redo() {
     AppState.activeTool = null;
     AppState.pendingSourceId = null;
     ensureValidDiagram();
+    saveProjectState();
     AppState.onChange();
 }
 
@@ -87,6 +136,7 @@ function initProject(name) {
     AppState.activeTool = null;
     AppState.pendingSourceId = null;
     AppState.selectedId = null;
+    saveProjectState();
     AppState.onChange(true);
 }
 
@@ -114,6 +164,7 @@ function loadProjectFromJson(jsonText) {
     AppState.pendingSourceId = null;
     AppState.selectedId = null;
     ensureValidDiagram();
+    saveProjectState();
     AppState.onChange(true);
 }
 

@@ -299,9 +299,19 @@ main {
   cursor: move;
 }
 
-.sel > :first-child {
+.sel > rect,
+.sel > circle,
+.sel > ellipse,
+.sel > polygon,
+.sel > path,
+.sel > line {
   stroke: var(--ac) !important;
   stroke-width: 2.2 !important;
+}
+
+.sel > .no-sel {
+  stroke: var(--tx) !important;
+  stroke-width: 1.4 !important;
 }
 
 @media (max-width: 820px) {
