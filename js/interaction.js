@@ -16,14 +16,16 @@ const toModelPos = ev => {
     return [(ev.clientX - rect.left - v.x) / v.z, (ev.clientY - rect.top - v.y) / v.z];
 };
 
-const snapToGrid = val => ($('gr').checked ? Math.round(val / 10) * 10 : Math.round(val));
+const isGridSnapEnabled = () => Boolean($('gr')?.checked);
+
+const snapToGrid = val => (isGridSnapEnabled() ? Math.round(val / 10) * 10 : Math.round(val));
 
 const getCenteredPlacementPos = (type, px, py) => {
     const [w, h] = getDefaultBoxSize(type);
     return [snapToGrid(px - w / 2), snapToGrid(py - h / 2)];
 };
 
-// Más elemek középpontjához való igazítás (snap) a grid mellett
+// Más elemek középpontjához való igazítás (snap) a rács mellett
 function computeCenterSnap(diagram, movingNodes, rawX, rawY, anchorNode, snapThreshold = 7) {
     const guides = [];
     if (!anchorNode || !diagram) return { x: rawX, y: rawY, guides };
@@ -265,7 +267,6 @@ function getEdgesInsideBox(diagram, minX, minY, maxX, maxY, minCoverageRatio = 0
                 const p1 = pts[i], p2 = pts[i + 1];
                 const segLen = Math.hypot(p2[0] - p1[0], p2[1] - p1[1]);
                 totalLen += segLen;
-                // Szakasz felezőpontja és végpontjai alapján arányosítjuk a lefedettséget
                 const mx = (p1[0] + p2[0]) / 2, my = (p1[1] + p2[1]) / 2;
                 const p1In = p1[0] >= minX && p1[0] <= maxX && p1[1] >= minY && p1[1] <= maxY;
                 const p2In = p2[0] >= minX && p2[0] <= maxX && p2[1] >= minY && p2[1] <= maxY;
@@ -525,49 +526,68 @@ canvasWrap.onmousedown = ev => {
     AppState.onChange();
 };
 
+let renderRafId = null;
+function scheduleCanvasRender() {
+    if (renderRafId !== null) return;
+    renderRafId = requestAnimationFrame(() => {
+        renderRafId = null;
+        renderCanvas();
+    });
+}
+
 canvasWrap.onmousemove = ev => {
     const diagram = currentDiagram();
     if (!diagram || !AppState.activeTool || !DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool)) return;
     if (panState || dragState || marqueeState) return;
 
     const [px, py] = toModelPos(ev);
+    let nextPreview;
     if (AppState.activeTool === 'Activation' && diagram.type === 'sequence') {
         const hostRef = resolveSequenceHostRef(diagram, null, px, py, 80);
         const hostNode = hostRef && findNode(hostRef);
         if (hostNode) {
             const [hw, hh] = getNodeDimensions(hostNode);
-            previewPos = [hostNode.x + hw / 2 - 5, Math.max(hostNode.y + hh + 10, snapToGrid(py))];
+            nextPreview = [hostNode.x + hw / 2 - 5, Math.max(hostNode.y + hh + 10, snapToGrid(py))];
         } else {
-            previewPos = getCenteredPlacementPos('Activation', px, py);
+            nextPreview = getCenteredPlacementPos('Activation', px, py);
         }
     } else {
-        previewPos = getCenteredPlacementPos(AppState.activeTool, px, py);
+        nextPreview = getCenteredPlacementPos(AppState.activeTool, px, py);
     }
-    renderCanvas();
+    if (!previewPos || previewPos[0] !== nextPreview[0] || previewPos[1] !== nextPreview[1]) {
+        previewPos = nextPreview;
+        scheduleCanvasRender();
+    }
 };
 
 canvasWrap.onmouseleave = () => {
     if (previewPos) {
         previewPos = null;
-        renderCanvas();
+        scheduleCanvasRender();
     }
 };
 
 function updateGroupDrag(diagram, px, py) {
+    const gridOn = isGridSnapEnabled();
     const rawX = dragState.lockX ? dragState.anchorX0 : snapToGrid(px - dragState.ox);
     const rawY = snapToGrid(py - dragState.oy);
 
-    // Középpontokhoz igazítás a grid mellett
-    const snapResult = dragState.lockX
-        ? { x: rawX, y: rawY, guides: [] }
-        : computeCenterSnap(diagram, dragState.items, rawX, rawY, dragState.anchorNode);
+    let finalX = rawX;
+    let finalY = rawY;
 
-    dragState.snapGuides = snapResult.guides;
-    const dx = snapResult.x - dragState.anchorX0;
-    const dy = snapResult.y - dragState.anchorY0;
+    if (gridOn && !dragState.lockX) {
+        const snapResult = computeCenterSnap(diagram, dragState.items, rawX, rawY, dragState.anchorNode, 5);
+        finalX = snapResult.guides.some(g => g.axis === 'x') ? snapResult.x : rawX;
+        finalY = snapResult.guides.some(g => g.axis === 'y') ? snapResult.y : rawY;
+        dragState.snapGuides = snapResult.guides;
+    } else {
+        dragState.snapGuides = [];
+    }
+    const dx = finalX - dragState.anchorX0;
+    const dy = finalY - dragState.anchorY0;
 
     if (dx === 0 && dy === 0 && !dragState.moved) {
-        renderCanvas();
+        scheduleCanvasRender();
         return;
     }
 
@@ -611,7 +631,7 @@ function updateGroupDrag(diagram, px, py) {
 
     if (changed || dragState.snapGuides.length > 0) {
         if (changed) dragState.moved = true;
-        renderCanvas();
+        scheduleCanvasRender();
     }
 }
 
@@ -619,7 +639,7 @@ document.onmousemove = ev => {
     if (panState) {
         AppState.view.x = panState.vx + ev.clientX - panState.sx;
         AppState.view.y = panState.vy + ev.clientY - panState.sy;
-        renderCanvas();
+        scheduleCanvasRender();
         return;
     }
 
@@ -635,14 +655,13 @@ document.onmousemove = ev => {
         const minY = Math.min(marqueeState.y0, marqueeState.y1);
         const maxY = Math.max(marqueeState.y0, marqueeState.y1);
 
-        // Legalább 80%-os lefedettség szükséges a kijelöléshez
         const insideNodeRefs = diagram.nodes
             .filter(n => isNodeCoveredByBox(n, minX, minY, maxX, maxY, 0.8))
             .map(n => n.ref);
 
         const insideEdgeIds = getEdgesInsideBox(diagram, minX, minY, maxX, maxY, 0.8);
         setSelection([...marqueeState.baseSelection, ...insideNodeRefs, ...insideEdgeIds]);
-        renderCanvas();
+        scheduleCanvasRender();
         return;
     }
 
@@ -654,7 +673,7 @@ document.onmousemove = ev => {
         if (dragState.actNode.h !== nextH) {
             dragState.actNode.h = nextH;
             dragState.moved = true;
-            renderCanvas();
+            scheduleCanvasRender();
         }
     } else if (dragState.actRel) {
         const nextEnd = Math.max(dragState.minY, snapToGrid(py));
@@ -662,7 +681,7 @@ document.onmousemove = ev => {
             dragState.actRel.actEnd = nextEnd;
             if (dragState.replyRel) dragState.replyRel.y = nextEnd;
             dragState.moved = true;
-            renderCanvas();
+            scheduleCanvasRender();
         }
     } else if (dragState.edgePortRel) {
         const nextSide = getNearestNodeSide(dragState.hostNode, px, py);
@@ -670,7 +689,7 @@ document.onmousemove = ev => {
         if (dragState.edgePortRel[prop] !== nextSide) {
             dragState.edgePortRel[prop] = nextSide;
             dragState.moved = true;
-            renderCanvas();
+            scheduleCanvasRender();
         }
     } else if (dragState.labelRel) {
         dragState.labelRel.lo = dragState.labelRel.lo || {};
@@ -679,7 +698,7 @@ document.onmousemove = ev => {
             dragState.originOffset[1] + py - dragState.sy
         ];
         dragState.moved = true;
-        renderCanvas();
+        scheduleCanvasRender();
     } else if (dragState.isResize) {
         const n = dragState.node;
         const el = AppState.project.els[n.ref];
@@ -690,7 +709,7 @@ document.onmousemove = ev => {
             n.w = w;
             n.h = h;
             dragState.moved = true;
-            renderCanvas();
+            scheduleCanvasRender();
         }
     } else if (dragState.seqRel) {
         const oldY = dragState.seqRel.y || 130;
@@ -711,7 +730,7 @@ document.onmousemove = ev => {
                 if (targetNode) targetNode.y = y - 17;
             }
             dragState.moved = true;
-            renderCanvas();
+            scheduleCanvasRender();
         }
     } else if (dragState.groupMove) {
         updateGroupDrag(diagram, px, py);
@@ -719,6 +738,10 @@ document.onmousemove = ev => {
 };
 
 function finishDrag() {
+    if (renderRafId !== null) {
+        cancelAnimationFrame(renderRafId);
+        renderRafId = null;
+    }
     if (panState) {
         panState = null;
         return;

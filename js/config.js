@@ -54,7 +54,7 @@ const DEFAULT_SIZES = {
 // Kategóriák (halmazok a gyors lekérdezéshez)
 const NAMELESS_TYPES = new Set(['Initial', 'Final', 'FlowFinal', 'Fork', 'Choice', 'Decision', 'Fragment', 'HistoryS', 'HistoryD', 'Activation']);
 const CLASS_LIKE_TYPES = new Set(['Class', 'Interface', 'Enum']);
-const FIXED_SIZE_TYPES = new Set(['Initial', 'Final', 'FlowFinal', 'HistoryS', 'HistoryD', 'Activation']);
+const FIXED_SIZE_TYPES = new Set(['Initial', 'Final', 'FlowFinal', 'HistoryS', 'HistoryD', 'Activation', 'TimeEvent', 'Fork', 'Decision', 'Choice']);
 const CONTAINER_TYPES = new Set(['System', 'Swimlane', 'CState']);
 const BACKGROUND_TYPES = new Set(['System', 'Swimlane', 'CState', 'Fragment']);
 const DIAMOND_TYPES = new Set(['Decision', 'Choice']);

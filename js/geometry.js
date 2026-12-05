@@ -62,7 +62,12 @@ function getDefaultBoxSize(type) {
 function getNodeDimensions(node) {
     const el = AppState.project.els[node.ref];
     if (!el) return [node.w || 100, node.h || 40];
-    if (FIXED_SIZE_TYPES.has(el.t)) return [node.w, node.h];
+    if (FIXED_SIZE_TYPES.has(el.t)) {
+        return [
+            node.w ?? DEFAULT_SIZES[el.t]?.[0] ?? 24,
+            node.h ?? DEFAULT_SIZES[el.t]?.[1] ?? 24
+        ];
+    }
 
     const [minW, minH] = getMinTextDimensions(el);
     const w = Math.max(node.w || DEFAULT_SIZES[el.t]?.[0] || 100, minW);
