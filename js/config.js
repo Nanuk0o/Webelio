@@ -9,7 +9,7 @@ const LABELS = {
     Lifeline: 'Életvonal', Activation: 'Aktivációs sáv', Fragment: 'Kombinált töredék (alt, loop…)',
     Initial: 'Kezdőpont', Action: 'Tevékenység', TimeEvent: 'Időzítő', Decision: 'Elágazás/Merge', Fork: 'Fork/Join',
     Final: 'Végpont', FlowFinal: 'Ág vége', Object: 'Objektum', Swimlane: 'Úszósáv (szereplő)',
-    State: 'Állapot', CState: 'Összetett állapot', Choice: 'Choice',
+    State: 'Állapot', CState: 'Összetett állapot', Choice: 'Elágazás/Merge',
     HistoryS: 'Sekély előzmény (H)', HistoryD: 'Mély előzmény (H*)',
     Association: 'Asszociáció', Aggregation: 'Aggregáció', Composition: 'Kompozíció',
     Generalization: 'Öröklődés', Realization: 'Megvalósítás', Dependency: 'Függőség',
@@ -21,7 +21,7 @@ const LABELS = {
 // Diagramtípusonként engedélyezett csomópont- (nodes) és kapcsolattípusok (relations)
 const DIAGRAM_RULES = {
     class: {
-        nodes: ['Class', 'Interface', 'Enum', 'Note'],
+        nodes: ['Class', 'Interface', 'Enum'],
         relations: ['Association', 'Aggregation', 'Composition', 'Generalization', 'Realization', 'Dependency']
     },
     usecase: {
