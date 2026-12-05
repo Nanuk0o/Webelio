@@ -15,11 +15,12 @@ const AppState = {
 };
 
 // Aktuális diagram és csomópont lekérdezése
-const currentDiagram = () => AppState.project.ds.find(d => d.id === AppState.currentDiagramId);
+const currentDiagram = () => AppState.project?.ds.find(d => d.id === AppState.currentDiagramId) || null;
 const findNode = elementId => currentDiagram()?.nodes.find(n => n.ref === elementId);
 
 // Szabályos kapcsolatok szinkronizálása a diagramra, ha mindkét végpont látható
 function syncEdges(project, diagram, predicate) {
+    if (!diagram) return;
     const allowedRels = DIAGRAM_RULES[diagram.type]?.relations || [];
     for (const rel of Object.values(project.rels)) {
         if (
@@ -77,11 +78,10 @@ function redo() {
     AppState.onChange();
 }
 
-// Új projekt inicializálása
+// Új projekt inicializálása (üresen, diagram nélkül)
 function initProject(name) {
-    const firstDiagram = { id: uid(), type: 'class', name: 'Osztálydiagram', nodes: [], edges: [] };
-    AppState.project = { name: name.trim(), els: {}, rels: {}, ds: [firstDiagram] };
-    AppState.currentDiagramId = firstDiagram.id;
+    AppState.project = { name: name.trim(), els: {}, rels: {}, ds: [] };
+    AppState.currentDiagramId = null;
     AppState.history = [];
     AppState.future = [];
     AppState.activeTool = null;
@@ -93,7 +93,7 @@ function initProject(name) {
 // Projekt betöltése és validálása JSON szövegből
 function loadProjectFromJson(jsonText) {
     const parsed = JSON.parse(jsonText);
-    if (!parsed || typeof parsed.els !== 'object' || Array.isArray(parsed.els) || !Array.isArray(parsed.ds) || !parsed.ds.length) {
+    if (!parsed || typeof parsed.els !== 'object' || Array.isArray(parsed.els) || !Array.isArray(parsed.ds)) {
         throw new Error('Hibás projektszerkezet.');
     }
     parsed.rels = (parsed.rels && typeof parsed.rels === 'object' && !Array.isArray(parsed.rels)) ? parsed.rels : {};
@@ -128,18 +128,19 @@ function createDiagram(type, name) {
 
 // Diagram törlése (a modellelemek megmaradnak)
 function removeCurrentDiagram() {
+    if (!AppState.currentDiagramId) return;
     commit(() => {
         AppState.project.ds = AppState.project.ds.filter(d => d.id !== AppState.currentDiagramId);
-        AppState.currentDiagramId = AppState.project.ds[0].id;
+        AppState.currentDiagramId = AppState.project.ds[0]?.id || null;
     });
 }
 
 // Elrejtés a diagramról (Del)
 function hideSelectedFromDiagram() {
     const id = AppState.selectedId;
-    if (!id) return;
+    const diagram = currentDiagram();
+    if (!id || !diagram) return;
     commit(() => {
-        const diagram = currentDiagram();
         const rel = AppState.project.rels[id];
         if (diagram.type === 'sequence' && rel && rel.t === 'Create') {
             const targetNode = findNode(rel.b);
@@ -187,9 +188,10 @@ function deleteSelectedFromModel() {
 
 // Új modellelem és diagram-csomópont létrehozása
 function createElement(type, x, y, extra = {}) {
+    const diagram = currentDiagram();
+    if (!diagram) return;
     commit(() => {
         const id = uid();
-        const diagram = currentDiagram();
         const defaultName = NAMELESS_TYPES.has(type) ? '' : (type === 'Note' ? 'Megjegyzés' : LABELS[type]);
         const element = Object.assign(
             { id, t: type, n: defaultName },
@@ -250,9 +252,10 @@ function placeExistingElement(elementId, x, y) {
 
 // Új kapcsolat létrehozása
 function createRelation(type, sourceId, targetId) {
+    const diagram = currentDiagram();
+    if (!diagram) return;
     commit(() => {
         const id = uid();
-        const diagram = currentDiagram();
         const rel = { id, t: type, a: sourceId, b: targetId, l: '' };
         if (diagram.type === 'sequence') {
             const ys = diagram.edges.map(x => AppState.project.rels[x.ref]).filter(Boolean).map(q => (q.y || 130) + 44);

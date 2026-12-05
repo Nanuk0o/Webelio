@@ -17,6 +17,7 @@ function promptRenameProject() {
 
 function promptRenameDiagram(diagramId) {
     const diagram = AppState.project.ds.find(d => d.id === diagramId) || currentDiagram();
+    if (!diagram) return;
     const nextName = prompt('A diagram új neve:', diagram.name);
     if (nextName && nextName.trim()) {
         commit(() => { diagram.name = nextName.trim(); });
@@ -62,10 +63,6 @@ function promptNewDiagram() {
 }
 
 function confirmDeleteDiagram(diagramId) {
-    if (AppState.project.ds.length < 2) {
-        alert('Legalább egy diagramnak maradnia kell.');
-        return;
-    }
     const targetId = diagramId || AppState.currentDiagramId;
     const diagram = AppState.project.ds.find(d => d.id === targetId);
     if (!diagram) return;
@@ -116,6 +113,12 @@ $('fi').onchange = ev => {
 
 function renderPalette() {
     const diagram = currentDiagram();
+    if (!diagram) {
+        $('pal').innerHTML =
+            '<h4>Diagram</h4>' +
+            '<button data-pal-act="newDiagram">＋ Új diagram</button>';
+        return;
+    }
     const rules = DIAGRAM_RULES[diagram.type];
     $('pal').innerHTML =
         '<h4>Elemek</h4>' +
@@ -125,6 +128,11 @@ function renderPalette() {
 }
 
 $('pal').onclick = ev => {
+    const actBtn = ev.target.closest('[data-pal-act]');
+    if (actBtn) {
+        if (actBtn.dataset.palAct === 'newDiagram') promptNewDiagram();
+        return;
+    }
     const btn = ev.target.closest('[data-t]');
     if (!btn) return;
     AppState.activeTool = AppState.activeTool === btn.dataset.t ? null : btn.dataset.t;
@@ -139,46 +147,52 @@ const displayName = el => (el && el.n) || '(' + LABELS[el ? el.t : 'Class'] + ')
 
 function renderExplorerTree() {
     const diagram = currentDiagram();
-    const onDiagramIds = new Set(diagram.nodes.map(n => n.ref));
+    const onDiagramIds = new Set(diagram ? diagram.nodes.map(n => n.ref) : []);
     const grouped = {};
 
-    diagram.nodes
-        .map(n => AppState.project.els[n.ref])
-        .filter(Boolean)
-        .forEach(el => (grouped[el.t] = grouped[el.t] || []).push(el));
+    if (diagram) {
+        diagram.nodes
+            .map(n => AppState.project.els[n.ref])
+            .filter(Boolean)
+            .forEach(el => (grouped[el.t] = grouped[el.t] || []).push(el));
+    }
 
     let html = `<div class="ex-row on" style="margin-bottom:4px">` +
                `<span style="flex:1;font-weight:700;padding:3px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(AppState.project.name)}</span>` +
                `<button class="ibtn" data-ex-act="renameProject" title="Projekt átnevezése">✎</button>` +
                `</div>` +
                `<div class="ex-hdr"><b>Diagramok</b><button class="ibtn" data-ex-act="newDiagram" title="Új diagram hozzáadása">＋</button></div>` +
-               AppState.project.ds.map(d => {
-                   const isCur = d.id === AppState.currentDiagramId;
-                   return `<div class="ex-row ${isCur ? 'on' : ''}">` +
-                          `<div class="it ${isCur ? 'on' : ''}" data-d="${d.id}">▦ ${escapeHtml(d.name)}</div>` +
-                          `<button class="ibtn" data-ex-act="renameDiagram" data-d="${d.id}" title="Diagram átnevezése">✎</button>` +
-                          `<button class="ibtn del" data-ex-act="deleteDiagram" data-d="${d.id}" title="Diagram törlése">🗑</button>` +
-                          `</div>`;
-               }).join('') +
-               '<b>Modellelemek</b>';
+               (AppState.project.ds.length
+                   ? AppState.project.ds.map(d => {
+                         const isCur = d.id === AppState.currentDiagramId;
+                         return `<div class="ex-row ${isCur ? 'on' : ''}">` +
+                                `<div class="it ${isCur ? 'on' : ''}" data-d="${d.id}">▦ ${escapeHtml(d.name)}</div>` +
+                                `<button class="ibtn" data-ex-act="renameDiagram" data-d="${d.id}" title="Diagram átnevezése">✎</button>` +
+                                `<button class="ibtn del" data-ex-act="deleteDiagram" data-d="${d.id}" title="Diagram törlése">🗑</button>` +
+                                `</div>`;
+                     }).join('')
+                   : '<div style="padding:3px 6px"><i>Nincs még diagram</i></div>');
 
-    for (const type in grouped) {
-        html += `<div class="g">${LABELS[type]}</div>` +
-                grouped[type].map(el => `<div class="it ${AppState.selectedId === el.id ? 'on' : ''}" data-id="${el.id}">${escapeHtml(displayName(el))}</div>`).join('');
+    if (diagram) {
+        html += '<b>Modellelemek</b>';
+        for (const type in grouped) {
+            html += `<div class="g">${LABELS[type]}</div>` +
+                    grouped[type].map(el => `<div class="it ${AppState.selectedId === el.id ? 'on' : ''}" data-id="${el.id}">${escapeHtml(displayName(el))}</div>`).join('');
+        }
+
+        html += '<b>Kapcsolatok</b>' +
+                diagram.edges
+                    .map(x => AppState.project.rels[x.ref])
+                    .filter(Boolean)
+                    .map(rel => `<div class="it ${AppState.selectedId === rel.id ? 'on' : ''}" data-id="${rel.id}">${escapeHtml(displayName(AppState.project.els[rel.a]))} ${LABELS[rel.t]} ${escapeHtml(displayName(AppState.project.els[rel.b]))}</div>`)
+                    .join('');
     }
-
-    html += '<b>Kapcsolatok</b>' +
-            diagram.edges
-                .map(x => AppState.project.rels[x.ref])
-                .filter(Boolean)
-                .map(rel => `<div class="it ${AppState.selectedId === rel.id ? 'on' : ''}" data-id="${rel.id}">${escapeHtml(displayName(AppState.project.els[rel.a]))} ${LABELS[rel.t]} ${escapeHtml(displayName(AppState.project.els[rel.b]))}</div>`)
-                .join('');
 
     const offDiagram = Object.values(AppState.project.els).filter(el => !onDiagramIds.has(el.id));
     if (offDiagram.length) {
-        html += `<details ${availableDrawerOpen ? 'open' : ''} ontoggle="availableDrawerOpen = this.open"><summary>Másik diagramról / rejtett (${offDiagram.length})</summary>` +
+        html += `<details ${availableDrawerOpen ? 'open' : ''} ontoggle="availableDrawerOpen = this.open"><summary>${diagram ? 'Másik diagramról / rejtett' : 'Modellelemek'} (${offDiagram.length})</summary>` +
                 offDiagram.map(el => {
-                    const canDrop = DIAGRAM_RULES[diagram.type].nodes.includes(el.t) || (diagram.type === 'sequence' && el.t === 'Class');
+                    const canDrop = diagram && (DIAGRAM_RULES[diagram.type].nodes.includes(el.t) || (diagram.type === 'sequence' && el.t === 'Class'));
                     return `<div class="it ${AppState.selectedId === el.id ? 'on' : ''}" ${canDrop ? 'draggable="true"' : ''} data-id="${el.id}" title="${canDrop ? 'Húzd a vászonra, vagy kattints a kijelöléshez' : 'Kattints a kijelöléshez'}">${escapeHtml(displayName(el))} <i>(${LABELS[el.t]})</i></div>`;
                 }).join('') +
                 '</details>';
@@ -233,9 +247,9 @@ function renderPropertiesPanel() {
     const diagram = currentDiagram();
     const el = AppState.project.els[AppState.selectedId];
     const rel = AppState.project.rels[AppState.selectedId];
-    const isOnDiagram = el
-        ? diagram.nodes.some(n => n.ref === el.id)
-        : rel ? diagram.edges.some(x => x.ref === rel.id) : false;
+    const isOnDiagram = diagram
+        ? (el ? diagram.nodes.some(n => n.ref === el.id) : rel ? diagram.edges.some(x => x.ref === rel.id) : false)
+        : false;
 
     const inputField = (obj, key, label) => `<label>${label}<input data-o="${obj.id}" data-k="${key}" value="${escapeHtml(obj[key] || '')}"></label>`;
     const areaField = (obj, key, label) => `<label>${label}<textarea data-o="${obj.id}" data-k="${key}">${escapeHtml(obj[key] || '')}</textarea></label>`;
@@ -255,7 +269,7 @@ function renderPropertiesPanel() {
         if (el.t === 'State' || el.t === 'CState') {
             html += areaField(el, 'at', 'Belső tevékenységek (entry / do / exit)');
         }
-        if (el.t === 'Lifeline' || (diagram.type === 'sequence' && el.t === 'Actor')) {
+        if (el.t === 'Lifeline' || (diagram?.type === 'sequence' && el.t === 'Actor')) {
             const classOptions = Object.values(AppState.project.els)
                 .filter(c => c.t === 'Class')
                 .map(c => `<option value="${c.id}" ${el.tr === c.id ? 'selected' : ''}>${escapeHtml(c.n)}</option>`)
@@ -285,6 +299,9 @@ function renderPropertiesPanel() {
         if (['Association', 'Aggregation', 'Composition'].includes(rel.t)) {
             html += inputField(rel, 'ma', 'Multiplicitás (forrás)') + inputField(rel, 'mb', 'Multiplicitás (cél)');
         }
+    } else if (!diagram) {
+        html = '<i>Nincs megnyitott diagram.<br><br>' +
+               'Hozz létre egyet a bal oldali palettán vagy a modellböngészőben a <b>＋</b> gombbal.</i>';
     } else {
         html = '<i>Jelölj ki egy elemet vagy kapcsolatot.<br><br>' +
                'Középső egérgomb: vászon mozgatása<br>' +
@@ -364,9 +381,11 @@ function refreshUI(forceFit = false) {
     renderPropertiesPanel();
 
     const diagram = currentDiagram();
-    $('st').textContent = AppState.pendingSourceId
-        ? 'Válaszd ki a cél elemet…'
-        : AppState.activeTool
-            ? (DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool) ? 'Kattints a vászonra az elhelyezéshez' : 'Kattints a forrás elemre')
-            : '';
+    $('st').textContent = !diagram
+        ? 'Hozz létre egy diagramot a kezdéshez'
+        : AppState.pendingSourceId
+            ? 'Válaszd ki a cél elemet…'
+            : AppState.activeTool
+                ? (DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool) ? 'Kattints a vászonra az elhelyezéshez' : 'Kattints a forrás elemre')
+                : '';
 }

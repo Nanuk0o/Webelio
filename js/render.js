@@ -316,6 +316,16 @@ function buildDefs(withGrid) {
 // Teljes SVG generálása (isExport = true esetén csak az elemek befoglaló területe)
 function renderDiagramSvg(isExport = false) {
     const diagram = currentDiagram();
+    const svgHead = 'xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI,Ubuntu,Arial,sans-serif" font-size="12" fill="var(--tx)" stroke="none"';
+
+    if (!diagram) {
+        if (isExport) {
+            return `<svg ${svgHead} width="400" height="300" viewBox="0 0 400 300"><rect width="400" height="300" fill="var(--bg)"/></svg>`;
+        }
+        return `<svg id="cv" ${svgHead} width="100%" height="100%"><rect width="100%" height="100%" fill="var(--bg)"/>` +
+               `<text x="50%" y="50%" text-anchor="middle" fill="var(--mu)" font-size="14">Nincs aktív diagram. Hozz létre egy újat a bal oldali ＋ gombbal!</text></svg>`;
+    }
+
     const routed = diagram.type === 'sequence' ? {} : computeOrthogonalRoutes(diagram);
     const box = getDiagramBounds(diagram);
     const v = AppState.view;
@@ -326,7 +336,6 @@ function renderDiagramSvg(isExport = false) {
                  diagram.edges.map(e => renderEdge(e, diagram, routed)).join('') +
                  (isExport ? '' : renderPlacementPreview(diagram));
 
-    const svgHead = 'xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI,Ubuntu,Arial,sans-serif" font-size="12" fill="var(--tx)" stroke="none"';
     if (isExport) {
         return `<svg ${svgHead} width="${box.w}" height="${box.h}" viewBox="${box.x} ${box.y} ${box.w} ${box.h}">${buildDefs(false)}<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" fill="var(--bg)"/>${body}</svg>`;
     }

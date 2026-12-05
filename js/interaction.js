@@ -25,6 +25,9 @@ const getCenteredPlacementPos = (type, px, py) => {
 
 // Egér lenyomása a vásznon
 canvasWrap.onmousedown = ev => {
+    const diagram = currentDiagram();
+    if (!diagram) return;
+
     if (ev.button === 1) {
         ev.preventDefault();
         panState = { sx: ev.clientX, sy: ev.clientY, vx: AppState.view.x, vy: AppState.view.y };
@@ -36,7 +39,6 @@ canvasWrap.onmousedown = ev => {
     const edgeGroup = ev.target.closest('[data-e]');
     const resizeHandle = ev.target.closest('[data-rz]');
     const [px, py] = toModelPos(ev);
-    const diagram = currentDiagram();
     const targetNode = nodeGroup && diagram.nodes.find(q => q.id === nodeGroup.dataset.n);
 
     if (resizeHandle) {
@@ -137,6 +139,7 @@ canvasWrap.onmousedown = ev => {
 // Vászon feletti mozgás: szellem-előnézet frissítése a kurzor közepéhez igazítva
 canvasWrap.onmousemove = ev => {
     const diagram = currentDiagram();
+    if (!diagram) return;
     if (AppState.activeTool && DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool) && !panState && !dragState) {
         const [px, py] = toModelPos(ev);
         previewPos = getCenteredPlacementPos(AppState.activeTool, px, py);
@@ -163,6 +166,7 @@ document.onmousemove = ev => {
 
     const [px, py] = toModelPos(ev);
     const diagram = currentDiagram();
+    if (!diagram) return;
 
     if (dragState.labelRel) {
         dragState.labelRel.lo = dragState.labelRel.lo || {};
@@ -235,6 +239,7 @@ window.onblur = finishDrag;
 
 // Nagyítás és illesztés
 function zoomAt(mx, my, factor) {
+    if (!currentDiagram()) return;
     const v = AppState.view;
     const nextZ = Math.min(3, Math.max(0.2, v.z * factor));
     v.x = mx - (mx - v.x) * nextZ / v.z;
@@ -266,20 +271,25 @@ function fitViewToDiagram() {
 
 canvasWrap.onwheel = ev => {
     ev.preventDefault();
+    if (!currentDiagram()) return;
     const rect = canvasWrap.getBoundingClientRect();
     zoomAt(ev.clientX - rect.left, ev.clientY - rect.top, ev.deltaY < 0 ? 1.1 : 1 / 1.1);
 };
 canvasWrap.onauxclick = ev => ev.preventDefault();
 
 // Drag & Drop a modellböngészőből (kurzor közepéhez igazítva)
-canvasWrap.ondragover = ev => ev.preventDefault();
+canvasWrap.ondragover = ev => {
+    if (currentDiagram()) ev.preventDefault();
+};
 canvasWrap.ondrop = ev => {
     ev.preventDefault();
+    const diagram = currentDiagram();
+    if (!diagram) return;
     const elementId = ev.dataTransfer.getData('text/plain');
     const el = AppState.project.els[elementId];
     if (!el) return;
     const [px, py] = toModelPos(ev);
-    const dropType = currentDiagram().type === 'sequence' && el.t === 'Class' ? 'Lifeline' : el.t;
+    const dropType = diagram.type === 'sequence' && el.t === 'Class' ? 'Lifeline' : el.t;
     const [cx, cy] = getCenteredPlacementPos(dropType, px, py);
     placeExistingElement(elementId, cx, cy);
 };
