@@ -1,5 +1,5 @@
 /**
- * UI panelek, dialógusok és modell-audit (SRP: felhasználói felület vezérlése)
+ * UI panelek és dialógusok (SRP: felhasználói felület vezérlése)
  */
 
 let availableDrawerOpen = false;
@@ -31,19 +31,46 @@ function promptNewProject() {
 }
 
 function promptNewDiagram() {
-    const type = $('nt').value;
-    const name = prompt('Diagram neve:', 'Új diagram');
+    const typeMap = {
+        '1': 'class', 'osztály': 'class',
+        '2': 'usecase', 'használati eset': 'usecase',
+        '3': 'sequence', 'szekvencia': 'sequence',
+        '4': 'activity', 'aktivitás': 'activity',
+        '5': 'state', 'állapotgép': 'state'
+    };
+    const rawType = prompt(
+        'Diagram típusa (1: Osztály, 2: Használati eset, 3: Szekvencia, 4: Aktivitás, 5: Állapotgép):',
+        '1'
+    );
+    if (!rawType) return;
+    const type = typeMap[rawType.trim().toLowerCase()];
+    if (!type) {
+        alert('Érvénytelen diagramtípus.');
+        return;
+    }
+    const defaultNames = {
+        class: 'Osztálydiagram',
+        usecase: 'Használati eset diagram',
+        sequence: 'Szekvenciadiagram',
+        activity: 'Aktivitásdiagram',
+        state: 'Állapotgép'
+    };
+    const name = prompt('Diagram neve:', defaultNames[type]);
     if (name && name.trim()) {
         createDiagram(type, name);
     }
 }
 
-function confirmDeleteDiagram() {
+function confirmDeleteDiagram(diagramId) {
     if (AppState.project.ds.length < 2) {
         alert('Legalább egy diagramnak maradnia kell.');
         return;
     }
-    if (confirm('Törlöd a(z) „' + currentDiagram().name + '” diagramot? A modellelemek a modellben megmaradnak.')) {
+    const targetId = diagramId || AppState.currentDiagramId;
+    const diagram = AppState.project.ds.find(d => d.id === targetId);
+    if (!diagram) return;
+    if (confirm('Törlöd a(z) „' + diagram.name + '” diagramot? A modellelemek a modellben megmaradnak.')) {
+        AppState.currentDiagramId = targetId;
         removeCurrentDiagram();
     }
 }
@@ -65,11 +92,7 @@ $('tb').onclick = ev => {
         zoomIn: () => zoomCenter(0.1),
         zoomOut: () => zoomCenter(-0.1),
         fitView: () => { fitViewToDiagram(); refreshUI(); },
-        exportPng,
-        newDiagram: promptNewDiagram,
-        renameDiagram: () => promptRenameDiagram(),
-        deleteDiagram: confirmDeleteDiagram,
-        renameProject: promptRenameProject
+        exportPng
     };
     actions[btn.dataset.act]?.();
 };
@@ -106,6 +129,7 @@ $('pal').onclick = ev => {
     if (!btn) return;
     AppState.activeTool = AppState.activeTool === btn.dataset.t ? null : btn.dataset.t;
     AppState.pendingSourceId = null;
+    previewPos = null;
     refreshUI();
 };
 
@@ -123,9 +147,19 @@ function renderExplorerTree() {
         .filter(Boolean)
         .forEach(el => (grouped[el.t] = grouped[el.t] || []).push(el));
 
-    let html = `<div style="font-weight:700;padding:3px 6px">${escapeHtml(AppState.project.name)}</div>` +
-               '<b>Diagramok</b>' +
-               AppState.project.ds.map(d => `<div class="it ${d.id === AppState.currentDiagramId ? 'on' : ''}" data-d="${d.id}">▦ ${escapeHtml(d.name)}</div>`).join('') +
+    let html = `<div class="ex-row on" style="margin-bottom:4px">` +
+               `<span style="flex:1;font-weight:700;padding:3px 6px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap">${escapeHtml(AppState.project.name)}</span>` +
+               `<button class="ibtn" data-ex-act="renameProject" title="Projekt átnevezése">✎</button>` +
+               `</div>` +
+               `<div class="ex-hdr"><b>Diagramok</b><button class="ibtn" data-ex-act="newDiagram" title="Új diagram hozzáadása">＋</button></div>` +
+               AppState.project.ds.map(d => {
+                   const isCur = d.id === AppState.currentDiagramId;
+                   return `<div class="ex-row ${isCur ? 'on' : ''}">` +
+                          `<div class="it ${isCur ? 'on' : ''}" data-d="${d.id}">▦ ${escapeHtml(d.name)}</div>` +
+                          `<button class="ibtn" data-ex-act="renameDiagram" data-d="${d.id}" title="Diagram átnevezése">✎</button>` +
+                          `<button class="ibtn del" data-ex-act="deleteDiagram" data-d="${d.id}" title="Diagram törlése">🗑</button>` +
+                          `</div>`;
+               }).join('') +
                '<b>Modellelemek</b>';
 
     for (const type in grouped) {
@@ -154,12 +188,22 @@ function renderExplorerTree() {
 }
 
 $('ex').onclick = ev => {
+    const actBtn = ev.target.closest('[data-ex-act]');
+    if (actBtn) {
+        const act = actBtn.dataset.exAct;
+        if (act === 'renameProject') promptRenameProject();
+        else if (act === 'newDiagram') promptNewDiagram();
+        else if (act === 'renameDiagram') promptRenameDiagram(actBtn.dataset.d);
+        else if (act === 'deleteDiagram') confirmDeleteDiagram(actBtn.dataset.d);
+        return;
+    }
     const item = ev.target.closest('.it');
     if (!item) return;
     if (item.dataset.d) {
         AppState.currentDiagramId = item.dataset.d;
         AppState.activeTool = null;
         AppState.pendingSourceId = null;
+        previewPos = null;
     } else if (item.dataset.id) {
         AppState.selectedId = item.dataset.id;
     }
@@ -242,7 +286,12 @@ function renderPropertiesPanel() {
             html += inputField(rel, 'ma', 'Multiplicitás (forrás)') + inputField(rel, 'mb', 'Multiplicitás (cél)');
         }
     } else {
-        html = '<i>Jelölj ki egy elemet vagy kapcsolatot.<br><br>Del: elrejtés a diagramról<br>Shift+Del: törlés a modellből<br>Ctrl+Z / Ctrl+Y: undo / redo</i>';
+        html = '<i>Jelölj ki egy elemet vagy kapcsolatot.<br><br>' +
+               'Középső egérgomb: vászon mozgatása<br>' +
+               'Egérgörgő: nagyítás / kicsinyítés<br>' +
+               'Del: elrejtés a diagramról<br>' +
+               'Shift+Del: törlés a modellből<br>' +
+               'Ctrl+Z / Ctrl+Y: undo / redo</i>';
     }
 
     if (el || rel) {
@@ -277,7 +326,6 @@ $('pr').oninput = ev => {
         obj[input.dataset.k] = input.value;
         canvasWrap.innerHTML = renderDiagramSvg();
         renderExplorerTree();
-        renderAuditPanel();
     }
 };
 
@@ -294,56 +342,6 @@ $('pr').onchange = ev => {
     }
 };
 
-// --- Bővíthető Modell-Audit szabályok (OCP) ---
-
-const AUDIT_RULES = [
-    ({ elements, messages }) => {
-        elements.forEach(el => {
-            if (!el.n && !NAMELESS_TYPES.has(el.t)) {
-                messages.push(['w', 'Névtelen elem: ' + LABELS[el.t]]);
-            }
-        });
-    },
-    ({ relations, allRelations, messages }) => {
-        const parentsOf = id => allRelations.filter(r => r.t === 'Generalization' && r.a === id).map(r => r.b);
-        const canReach = (curr, target, visited = new Set()) =>
-            curr === target || (!visited.has(curr) && visited.add(curr) && parentsOf(curr).some(p => canReach(p, target, visited)));
-
-        relations.forEach(rel => {
-            if (rel.t === 'Generalization' && canReach(rel.b, rel.a)) {
-                messages.push(['e', 'Körkörös öröklődés: ' + (AppState.project.els[rel.a]?.n || '')]);
-            }
-            if (rel.t === 'Transition' && AppState.project.els[rel.a]?.t === 'Final') {
-                messages.push(['e', 'Végállapotból nem indulhat átmenet']);
-            }
-            if (rel.t === 'Transition' && AppState.project.els[rel.b]?.t === 'Initial') {
-                messages.push(['e', 'Kezdőállapotba nem vezethet átmenet']);
-            }
-            if (rel.t === 'Flow' && AppState.project.els[rel.a]?.t === 'Decision' && !rel.l) {
-                messages.push(['w', 'Elágazásból kimenő él őr-feltétel nélkül']);
-            }
-        });
-    }
-];
-
-function renderAuditPanel() {
-    const diagram = currentDiagram();
-    const messages = [];
-    const ctx = {
-        diagram,
-        elements: diagram.nodes.map(n => AppState.project.els[n.ref]).filter(Boolean),
-        relations: diagram.edges.map(x => AppState.project.rels[x.ref]).filter(Boolean),
-        allRelations: Object.values(AppState.project.rels),
-        messages
-    };
-    AUDIT_RULES.forEach(rule => rule(ctx));
-
-    $('au').innerHTML =
-        `<b>Modell audit (${escapeHtml(diagram.name)})</b> – ` +
-        (messages.length ? `${messages.length} észrevétel` : 'nincs hiba') +
-        messages.map(([level, text]) => `<div class="${level}">${level === 'e' ? '✖' : '⚠'} ${escapeHtml(text)}</div>`).join('');
-}
-
 // --- Központi felületfrissítés (Mediator) ---
 
 function refreshUI(forceFit = false) {
@@ -353,6 +351,7 @@ function refreshUI(forceFit = false) {
         AppState.activeTool = null;
         AppState.pendingSourceId = null;
         AppState.selectedId = null;
+        previewPos = null;
         fitViewToDiagram();
     }
     if (AppState.selectedId && !AppState.project.els[AppState.selectedId] && !AppState.project.rels[AppState.selectedId]) {
@@ -363,7 +362,6 @@ function refreshUI(forceFit = false) {
     renderPalette();
     renderExplorerTree();
     renderPropertiesPanel();
-    renderAuditPanel();
 
     const diagram = currentDiagram();
     $('st').textContent = AppState.pendingSourceId

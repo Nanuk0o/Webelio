@@ -8,6 +8,12 @@ const LINE_ATTR = 'fill="none" stroke="var(--tx)" stroke-width="1.4"';
 const svgText = (x, y, text, extraAttrs = '') =>
     `<text x="${x}" y="${y}" text-anchor="middle" ${extraAttrs}>${escapeHtml(text)}</text>`;
 
+// Alapértelmezett befoglaló méret egy elemtípushoz (elhelyezéshez és szellemképhez)
+function getDefaultBoxSize(type) {
+    const [w, rawH] = DEFAULT_SIZES[type] || [120, 50];
+    return [w, CLASS_LIKE_TYPES.has(type) ? 60 : rawH];
+}
+
 // Csomópont tényleges befoglaló mérete
 function getNodeDimensions(node) {
     const el = AppState.project.els[node.ref];
@@ -179,6 +185,33 @@ function renderNode(node, diagram) {
     return `<g class="nd${isSelected ? ' sel' : ''}" data-n="${node.id}">${inner}${resizeHandle}</g>`;
 }
 
+// Elhelyezendő elem előnézeti körvonala (kurzor közepéhez igazítva)
+function renderPlacementPreview(diagram) {
+    const tool = AppState.activeTool;
+    if (!tool || !DIAGRAM_RULES[diagram.type].nodes.includes(tool) || typeof previewPos === 'undefined' || !previewPos) {
+        return '';
+    }
+    const [w, h] = getDefaultBoxSize(tool);
+    const x = previewPos[0];
+    const y = diagram.type === 'sequence' && tool === 'Actor' ? 20 : previewPos[1];
+    const cx = x + w / 2;
+    const cy = y + h / 2;
+    const ghostAttr = 'fill="var(--ac)" fill-opacity="0.08" stroke="var(--ac)" stroke-width="1.5" stroke-dasharray="5 3"';
+
+    let shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="4" ${ghostAttr}/>`;
+    if (tool === 'UseCase') {
+        shapeSvg = `<ellipse cx="${cx}" cy="${cy}" rx="${w / 2}" ry="${h / 2}" ${ghostAttr}/>`;
+    } else if (tool === 'Initial' || tool === 'Final' || tool === 'FlowFinal' || tool === 'HistoryS' || tool === 'HistoryD') {
+        shapeSvg = `<circle cx="${cx}" cy="${cy}" r="${w / 2}" ${ghostAttr}/>`;
+    } else if (tool === 'Decision' || tool === 'Choice') {
+        shapeSvg = `<polygon points="${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}" ${ghostAttr}/>`;
+    }
+
+    return `<g pointer-events="none">${shapeSvg}` +
+           svgText(cx, y - 6, LABELS[tool], 'fill="var(--ac)" font-size="11" font-weight="600"') +
+           '</g>';
+}
+
 // Kapcsolat (él) SVG felépítése
 function renderEdge(edgeRef, diagram, routedPaths) {
     const rel = AppState.project.rels[edgeRef.ref];
@@ -265,11 +298,11 @@ const buildMarker = (id, width, refX, pathD, fill) =>
     `<marker id="${id}" viewBox="0 0 ${width} 10" markerWidth="${width}" markerHeight="10" markerUnits="userSpaceOnUse" refX="${refX}" refY="5" orient="auto-start-reverse"><path d="${pathD}" fill="${fill}" stroke="var(--tx)" stroke-width="1.4"/></marker>`;
 
 const MARKER_DEFS = '<defs>' +
-    buildMarker('open', 14, 12, 'M1,0L12,5L1,10', 'none') +
-    buildMarker('tri', 14, 13, 'M1,0L13,5L1,10z', 'var(--nd)') +
-    buildMarker('trif', 14, 13, 'M1,0L13,5L1,10z', 'var(--tx)') +
-    buildMarker('dia', 16, 15, 'M1,5L8,0L15,5L8,10z', 'var(--nd)') +
-    buildMarker('diaf', 16, 15, 'M1,5L8,0L15,5L8,10z', 'var(--tx)') +
+    buildMarker('open', 14, 13, 'M1,0L13,5L1,10', 'none') +
+    buildMarker('tri', 15, 14, 'M1,0L14,5L1,10z', 'var(--nd)') +
+    buildMarker('trif', 15, 14, 'M1,0L14,5L1,10z', 'var(--tx)') +
+    buildMarker('dia', 17, 16, 'M1,5L8.5,0L16,5L8.5,10z', 'var(--nd)') +
+    buildMarker('diaf', 17, 16, 'M1,5L8.5,0L16,5L8.5,10z', 'var(--tx)') +
     '<pattern id="gp"></pattern></defs>';
 
 function buildDefs(withGrid) {
@@ -290,7 +323,8 @@ function renderDiagramSvg(isExport = false) {
     const zOrder = node => BACKGROUND_TYPES.has(AppState.project.els[node.ref]?.t) ? -node.w * node.h : 0;
     const body = [...diagram.nodes].sort((a, b) => zOrder(a) - zOrder(b)).map(n => renderNode(n, diagram)).join('') +
                  (diagram.type === 'sequence' ? renderActivationBars(diagram) : '') +
-                 diagram.edges.map(e => renderEdge(e, diagram, routed)).join('');
+                 diagram.edges.map(e => renderEdge(e, diagram, routed)).join('') +
+                 (isExport ? '' : renderPlacementPreview(diagram));
 
     const svgHead = 'xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI,Ubuntu,Arial,sans-serif" font-size="12" fill="var(--tx)" stroke="none"';
     if (isExport) {

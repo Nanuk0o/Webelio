@@ -5,6 +5,7 @@
 const canvasWrap = $('cw');
 let panState = null;
 let dragState = null;
+let previewPos = null;
 
 // Képernyőkoordináta átalakítása modellkoordinátává
 const toModelPos = ev => {
@@ -15,6 +16,12 @@ const toModelPos = ev => {
 
 // Rácshoz igazítás
 const snapToGrid = val => ($('gr').checked ? Math.round(val / 10) * 10 : Math.round(val));
+
+// Kurzor közepéhez igazított bal-felső sarok kiszámítása
+const getCenteredPlacementPos = (type, px, py) => {
+    const [w, h] = getDefaultBoxSize(type);
+    return [snapToGrid(px - w / 2), snapToGrid(py - h / 2)];
+};
 
 // Egér lenyomása a vásznon
 canvasWrap.onmousedown = ev => {
@@ -42,11 +49,13 @@ canvasWrap.onmousedown = ev => {
         return;
     }
 
-    // Új elem elhelyezése
+    // Új elem elhelyezése a kurzor közepéhez igazítva
     if (AppState.activeTool && DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool)) {
         if (!targetNode || BACKGROUND_TYPES.has(AppState.project.els[targetNode.ref].t)) {
-            createElement(AppState.activeTool, snapToGrid(px), snapToGrid(py));
+            const [cx, cy] = getCenteredPlacementPos(AppState.activeTool, px, py);
+            createElement(AppState.activeTool, cx, cy);
             AppState.activeTool = null;
+            previewPos = null;
             AppState.onChange();
         }
         return;
@@ -125,7 +134,24 @@ canvasWrap.onmousedown = ev => {
     AppState.onChange();
 };
 
-// Egér mozgatása
+// Vászon feletti mozgás: szellem-előnézet frissítése a kurzor közepéhez igazítva
+canvasWrap.onmousemove = ev => {
+    const diagram = currentDiagram();
+    if (AppState.activeTool && DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool) && !panState && !dragState) {
+        const [px, py] = toModelPos(ev);
+        previewPos = getCenteredPlacementPos(AppState.activeTool, px, py);
+        canvasWrap.innerHTML = renderDiagramSvg();
+    }
+};
+
+canvasWrap.onmouseleave = () => {
+    if (previewPos) {
+        previewPos = null;
+        canvasWrap.innerHTML = renderDiagramSvg();
+    }
+};
+
+// Egér mozgatása (húzás / eltolás)
 document.onmousemove = ev => {
     if (panState) {
         AppState.view.x = panState.vx + ev.clientX - panState.sx;
@@ -245,13 +271,17 @@ canvasWrap.onwheel = ev => {
 };
 canvasWrap.onauxclick = ev => ev.preventDefault();
 
-// Drag & Drop a modellböngészőből
+// Drag & Drop a modellböngészőből (kurzor közepéhez igazítva)
 canvasWrap.ondragover = ev => ev.preventDefault();
 canvasWrap.ondrop = ev => {
     ev.preventDefault();
     const elementId = ev.dataTransfer.getData('text/plain');
+    const el = AppState.project.els[elementId];
+    if (!el) return;
     const [px, py] = toModelPos(ev);
-    placeExistingElement(elementId, snapToGrid(px), snapToGrid(py));
+    const dropType = currentDiagram().type === 'sequence' && el.t === 'Class' ? 'Lifeline' : el.t;
+    const [cx, cy] = getCenteredPlacementPos(dropType, px, py);
+    placeExistingElement(elementId, cx, cy);
 };
 
 // Globális billentyűparancsok
@@ -277,6 +307,7 @@ document.onkeydown = ev => {
     } else if (ev.key === 'Escape') {
         AppState.activeTool = null;
         AppState.pendingSourceId = null;
+        previewPos = null;
         AppState.onChange();
     }
 };

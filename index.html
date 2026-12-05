@@ -33,29 +33,18 @@
     </svg>
     <span>Webelio</span>
   </div>
-  <button data-act="newProject">Új</button>
-  <button data-act="saveProject">Mentés</button>
-  <button data-act="openProject">Betöltés</button>
+  <button data-act="newProject" title="Új projekt">📄</button>
+  <button data-act="saveProject" title="Projekt mentése">💾</button>
+  <button data-act="openProject" title="Projekt betöltése">📂</button>
   <input id="fi" type="file" accept=".json" hidden>
+  <span style="flex:1"></span>
   <button data-act="undo" title="Visszavonás (Ctrl+Z)">↶</button>
   <button data-act="redo" title="Újra (Ctrl+Y)">↷</button>
   <button data-act="zoomIn" title="Nagyítás">＋</button>
   <button data-act="zoomOut" title="Kicsinyítés">－</button>
-  <button data-act="fitView">Illesztés</button>
-  <label><input type="checkbox" id="gr" checked> Rács</label>
-  <button data-act="exportPng">PNG képernyőkép</button>
-  <span style="flex:1"></span>
-  <select id="nt">
-    <option value="class">Osztály</option>
-    <option value="usecase">Használati eset</option>
-    <option value="sequence">Szekvencia</option>
-    <option value="activity">Aktivitás</option>
-    <option value="state">Állapotgép</option>
-  </select>
-  <button data-act="newDiagram">Új diagram</button>
-  <button data-act="renameDiagram">Diagram átnevezése</button>
-  <button data-act="deleteDiagram">Diagram törlése</button>
-  <button data-act="renameProject">Projekt átnevezése</button>
+  <button data-act="fitView" title="Nézet illesztése">⛶</button>
+  <label title="Rácshoz igazítás"><input type="checkbox" id="gr" checked> Rács</label>
+  <button data-act="exportPng" title="PNG képernyőkép">📷</button>
 </header>
 <aside id="ex"></aside>
 <main>
@@ -66,7 +55,6 @@
   <div id="st"></div>
 </main>
 <aside id="pr"></aside>
-<footer id="au"></footer>
 </div>
 
   <!-- A szkriptek betöltési sorrendje: alapok -> konfiguráció -> modell -> minta -> megjelenítés -> export -> UI/interakció -> indítás -->
