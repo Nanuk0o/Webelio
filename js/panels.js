@@ -1,5 +1,5 @@
 /**
- * UI panelek és dialógusok (SRP: felhasználói felület vezérlése)
+ * UI panelek és dialógusok (SRP & OCP: felhasználói felület vezérlése)
  */
 
 let availableDrawerOpen = false;
@@ -33,9 +33,7 @@ function promptNewProject() {
         if (!confirmed) return;
     }
     const name = prompt('Az új projekt neve:', 'Új projekt');
-    if (name && name.trim()) {
-        initProject(name);
-    }
+    if (name && name.trim()) initProject(name);
 }
 
 function promptNewDiagram() {
@@ -64,9 +62,7 @@ function promptNewDiagram() {
         state: 'Állapotgép'
     };
     const name = prompt('Diagram neve:', defaultNames[type]);
-    if (name && name.trim()) {
-        createDiagram(type, name);
-    }
+    if (name && name.trim()) createDiagram(type, name);
 }
 
 function confirmDeleteDiagram(diagramId) {
@@ -131,9 +127,7 @@ $('fi').onchange = ev => {
 function renderPalette() {
     const diagram = currentDiagram();
     if (!diagram) {
-        $('pal').innerHTML =
-            '<h4>Diagram</h4>' +
-            '<button data-pal-act="newDiagram">＋ Új diagram</button>';
+        $('pal').innerHTML = '<h4>Diagram</h4><button data-pal-act="newDiagram">＋ Új diagram</button>';
         return;
     }
     const rules = DIAGRAM_RULES[diagram.type];
@@ -152,9 +146,9 @@ $('pal').onclick = ev => {
     }
     const btn = ev.target.closest('[data-t]');
     if (!btn) return;
-    AppState.activeTool = AppState.activeTool === btn.dataset.t ? null : btn.dataset.t;
-    AppState.pendingSourceId = null;
-    previewPos = null;
+    const nextTool = AppState.activeTool === btn.dataset.t ? null : btn.dataset.t;
+    clearActiveTool();
+    AppState.activeTool = nextTool;
     refreshUI();
 };
 
@@ -221,49 +215,118 @@ function renderExplorerTree() {
 $('ex').onclick = ev => {
     const actBtn = ev.target.closest('[data-ex-act]');
     if (actBtn) {
-        const act = actBtn.dataset.exAct;
-        if (act === 'renameProject') promptRenameProject();
-        else if (act === 'newDiagram') promptNewDiagram();
-        else if (act === 'renameDiagram') promptRenameDiagram(actBtn.dataset.d);
-        else if (act === 'deleteDiagram') confirmDeleteDiagram(actBtn.dataset.d);
+        const actions = {
+            renameProject: () => promptRenameProject(),
+            newDiagram: () => promptNewDiagram(),
+            renameDiagram: () => promptRenameDiagram(actBtn.dataset.d),
+            deleteDiagram: () => confirmDeleteDiagram(actBtn.dataset.d)
+        };
+        actions[actBtn.dataset.exAct]?.();
         return;
     }
     const item = ev.target.closest('.it');
     if (!item) return;
     if (item.dataset.d) {
         AppState.currentDiagramId = item.dataset.d;
-        AppState.activeTool = null;
-        AppState.pendingSourceId = null;
-        previewPos = null;
+        clearActiveTool();
         saveProjectState();
     } else if (item.dataset.id) {
-        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
-            toggleSelection(item.dataset.id);
-        } else {
-            setSelection([item.dataset.id], item.dataset.id);
-        }
+        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) toggleSelection(item.dataset.id);
+        else setSelection([item.dataset.id], item.dataset.id);
     }
     refreshUI();
 };
 
 $('ex').ondragstart = ev => {
     const item = ev.target.closest('[data-id]');
-    if (item && item.draggable) {
-        ev.dataTransfer.setData('text/plain', item.dataset.id);
-    }
+    if (item && item.draggable) ev.dataTransfer.setData('text/plain', item.dataset.id);
 };
 
-// --- Tulajdonságszerkesztő ---
+// --- Tulajdonságszerkesztő (OCP regiszterrel) ---
+
+const propInputField = (obj, key, label) => `<label>${label}<input data-o="${obj.id}" data-k="${key}" value="${escapeHtml(obj[key] || '')}"></label>`;
+const propAreaField = (obj, key, label) => `<label>${label}<textarea data-o="${obj.id}" data-k="${key}">${escapeHtml(obj[key] || '')}</textarea></label>`;
+
+function renderLifelineTypeSelect(el) {
+    const classOptions = Object.values(AppState.project.els)
+        .filter(c => c.t === 'Class')
+        .map(c => `<option value="${c.id}" ${el.tr === c.id ? 'selected' : ''}>${escapeHtml(c.n)}</option>`)
+        .join('');
+    return `<label>Típus (osztály)<select data-o="${el.id}" data-k="tr"><option value="">–</option>${classOptions}</select></label>`;
+}
+
+const ELEMENT_PROP_BUILDERS = {
+    Class: el =>
+        `<label><input type="checkbox" data-o="${el.id}" data-k="ab" ${el.ab ? 'checked' : ''}> Absztrakt</label>` +
+        propAreaField(el, 'at', 'Attribútumok (soronként)') +
+        propAreaField(el, 'op', 'Műveletek (soronként)'),
+    Interface: el => propAreaField(el, 'op', 'Műveletek (soronként)'),
+    Enum: el => propAreaField(el, 'at', 'Literálok'),
+    State: el => propAreaField(el, 'at', 'Belső tevékenységek (entry / do / exit)'),
+    CState: el => propAreaField(el, 'at', 'Belső tevékenységek (entry / do / exit)'),
+    Lifeline: el => renderLifelineTypeSelect(el),
+    Actor: (el, diagram) => (diagram?.type === 'sequence' ? renderLifelineTypeSelect(el) : ''),
+    Fragment: el => {
+        const ops = ['alt', 'opt', 'loop', 'par', 'break', 'ref', 'neg', 'critical']
+            .map(o => `<option ${el.op === o ? 'selected' : ''}>${o}</option>`).join('');
+        let out = `<label>Operátor<select data-o="${el.id}" data-k="op">${ops}</select></label>` +
+                  propInputField(el, 'g', 'Guard feltétel');
+        if (el.op === 'alt' || el.op === 'par') {
+            out += propInputField(el, 'g2', 'Második operandus guard') + propInputField(el, 'sp', 'Elválasztó helye (%)');
+        }
+        return out;
+    },
+    Fork: (_, __, isOnDiagram) => (isOnDiagram ? '<button data-prop-act="rotate">Forgatás (vízszintes ↔ függőleges)</button>' : '')
+};
+
+function renderElementProperties(el, diagram, isOnDiagram) {
+    let html = `<b>${LABELS[el.t]}</b>`;
+    if (el.t !== 'Activation') html += propInputField(el, 'n', 'Név');
+    const builder = ELEMENT_PROP_BUILDERS[el.t];
+    if (builder) html += builder(el, diagram, isOnDiagram);
+    return html;
+}
+
+function renderRelationProperties(rel, diagram) {
+    let html = `<b>${LABELS[rel.t]}</b>`;
+    const targetEl = AppState.project.els[rel.b];
+    const ops = targetEl?.tr && AppState.project.els[targetEl.tr]
+        ? splitLines(AppState.project.els[targetEl.tr].op).map(o => o.replace(/^[+\-#~]\s*/, ''))
+        : [];
+    const labelTitle = rel.t === 'Transition' ? 'esemény [őr] / művelet'
+        : rel.t === 'Flow' ? 'Őr [feltétel]'
+        : rel.t === 'ObjectFlow' ? 'Adat / címke (középen)'
+        : 'Címke / üzenet';
+
+    html += `<label>${labelTitle}<input data-o="${rel.id}" data-k="l" value="${escapeHtml(rel.l)}" list="ol"></label>` +
+            `<datalist id="ol">${ops.map(o => `<option value="${escapeHtml(o)}">`).join('')}</datalist>`;
+
+    if (rel.t === 'ObjectFlow') {
+        html += propInputField(rel, 'pa', 'Forrás pin címke') + propInputField(rel, 'pb', 'Cél pin címke');
+    }
+    if (['Association', 'Aggregation', 'Composition'].includes(rel.t)) {
+        html += propInputField(rel, 'ma', 'Multiplicitás (forrás)') + propInputField(rel, 'mb', 'Multiplicitás (cél)');
+    }
+    if (diagram && diagram.type !== 'sequence' && rel.a !== rel.b) {
+        const sideOpts = cur => [['', 'Automatikus'], ['T', 'Fent'], ['B', 'Lent'], ['L', 'Balra'], ['R', 'Jobbra']]
+            .map(([val, txt]) => `<option value="${val}" ${(cur || '') === val ? 'selected' : ''}>${txt}</option>`).join('');
+        html += `<label>Kimeneti oldal<select data-o="${rel.id}" data-k="sa">${sideOpts(rel.sa)}</select></label>` +
+                `<label>Bemeneti oldal<select data-o="${rel.id}" data-k="sb">${sideOpts(rel.sb)}</select></label>`;
+        if (rel.sa || rel.sb || rel.shift) {
+            html += '<button data-prop-act="resetRoute">Útvonal visszaállítása</button>';
+        }
+    }
+    return html;
+}
 
 function flushPendingPropEdit() {
-    if (propSnapshot) {
-        if (propSnapshot !== JSON.stringify(AppState.project)) {
-            AppState.history.push(propSnapshot);
-            AppState.future = [];
-            saveProjectState();
-        }
-        propSnapshot = null;
+    if (!propSnapshot) return;
+    if (propSnapshot !== JSON.stringify(AppState.project)) {
+        AppState.history.push(propSnapshot);
+        AppState.future = [];
+        saveProjectState();
     }
+    propSnapshot = null;
 }
 
 function renderPropertiesPanel() {
@@ -289,77 +352,11 @@ function renderPropertiesPanel() {
         ? (el ? diagram.nodes.some(n => n.ref === el.id) : rel ? diagram.edges.some(x => x.ref === rel.id) : false)
         : false;
 
-    const inputField = (obj, key, label) => `<label>${label}<input data-o="${obj.id}" data-k="${key}" value="${escapeHtml(obj[key] || '')}"></label>`;
-    const areaField = (obj, key, label) => `<label>${label}<textarea data-o="${obj.id}" data-k="${key}">${escapeHtml(obj[key] || '')}</textarea></label>`;
-
     let html = '';
-    if (el) {
-        html = `<b>${LABELS[el.t]}</b>`;
-        if (el.t !== 'Activation') {
-            html += inputField(el, 'n', 'Név');
-        }
-        if (el.t === 'Class') {
-            html += `<label><input type="checkbox" data-o="${el.id}" data-k="ab" ${el.ab ? 'checked' : ''}> Absztrakt</label>`;
-        }
-        if (el.t === 'Class' || el.t === 'Interface') {
-            html += (el.t === 'Class' ? areaField(el, 'at', 'Attribútumok (soronként)') : '') + areaField(el, 'op', 'Műveletek (soronként)');
-        }
-        if (el.t === 'Enum') {
-            html += areaField(el, 'at', 'Literálok');
-        }
-        if (el.t === 'State' || el.t === 'CState') {
-            html += areaField(el, 'at', 'Belső tevékenységek (entry / do / exit)');
-        }
-        if (el.t === 'Lifeline' || (diagram?.type === 'sequence' && el.t === 'Actor')) {
-            const classOptions = Object.values(AppState.project.els)
-                .filter(c => c.t === 'Class')
-                .map(c => `<option value="${c.id}" ${el.tr === c.id ? 'selected' : ''}>${escapeHtml(c.n)}</option>`)
-                .join('');
-            html += `<label>Típus (osztály)<select data-o="${el.id}" data-k="tr"><option value="">–</option>${classOptions}</select></label>`;
-        }
-        if (el.t === 'Fragment') {
-            const ops = ['alt', 'opt', 'loop', 'par', 'break', 'ref', 'neg', 'critical']
-                .map(o => `<option ${el.op === o ? 'selected' : ''}>${o}</option>`).join('');
-            html += `<label>Operátor<select data-o="${el.id}" data-k="op">${ops}</select></label>` + inputField(el, 'g', 'Guard feltétel');
-            if (el.op === 'alt' || el.op === 'par') {
-                html += inputField(el, 'g2', 'Második operandus guard') + inputField(el, 'sp', 'Elválasztó helye (%)');
-            }
-        }
-        if (el.t === 'Fork' && isOnDiagram) {
-            html += '<button data-prop-act="rotate">Forgatás (vízszintes ↔ függőleges)</button>';
-        }
-    } else if (rel) {
-        html = `<b>${LABELS[rel.t]}</b>`;
-        const targetEl = AppState.project.els[rel.b];
-        const ops = targetEl && targetEl.tr && AppState.project.els[targetEl.tr]
-            ? splitLines(AppState.project.els[targetEl.tr].op).map(o => o.replace(/^[+\-#~]\s*/, ''))
-            : [];
-        const labelTitle = rel.t === 'Transition' ? 'esemény [őr] / művelet' : rel.t === 'Flow' ? 'Őr [feltétel]' : rel.t === 'ObjectFlow' ? 'Adat / címke (középen)' : 'Címke / üzenet';
-        html += `<label>${labelTitle}<input data-o="${rel.id}" data-k="l" value="${escapeHtml(rel.l)}" list="ol"></label>` +
-                `<datalist id="ol">${ops.map(o => `<option value="${escapeHtml(o)}">`).join('')}</datalist>`;
-        if (rel.t === 'ObjectFlow') {
-            html += inputField(rel, 'pa', 'Forrás pin címke') + inputField(rel, 'pb', 'Cél pin címke');
-        }
-        if (['Association', 'Aggregation', 'Composition'].includes(rel.t)) {
-            html += inputField(rel, 'ma', 'Multiplicitás (forrás)') + inputField(rel, 'mb', 'Multiplicitás (cél)');
-        }
-        if (diagram && diagram.type !== 'sequence' && rel.a !== rel.b) {
-            const sideOpts = (cur) => [
-                ['', 'Automatikus'],
-                ['T', 'Fent'],
-                ['B', 'Lent'],
-                ['L', 'Balra'],
-                ['R', 'Jobbra']
-            ].map(([val, txt]) => `<option value="${val}" ${(cur || '') === val ? 'selected' : ''}>${txt}</option>`).join('');
-            html += `<label>Kimeneti oldal<select data-o="${rel.id}" data-k="sa">${sideOpts(rel.sa)}</select></label>` +
-                    `<label>Bemeneti oldal<select data-o="${rel.id}" data-k="sb">${sideOpts(rel.sb)}</select></label>`;
-            if (rel.sa || rel.sb || rel.shift) {
-                html += '<button data-prop-act="resetRoute">Útvonal visszaállítása</button>';
-            }
-        }
-    } else if (!diagram) {
-        html = '<i>Nincs megnyitott diagram.<br><br>' +
-               'Hozz létre egyet a bal oldali palettán vagy a modellböngészőben a <b>＋</b> gombbal.</i>';
+    if (el) html = renderElementProperties(el, diagram, isOnDiagram);
+    else if (rel) html = renderRelationProperties(rel, diagram);
+    else if (!diagram) {
+        html = '<i>Nincs megnyitott diagram.<br><br>Hozz létre egyet a bal oldali palettán vagy a modellböngészőben a <b>＋</b> gombbal.</i>';
     } else {
         html = '<i>Jelölj ki egy vagy több elemet (húzással keretezve vagy Shift/Ctrl+kattintással).<br><br>' +
                'Középső egérgomb: vászon mozgatása<br>' +
@@ -380,26 +377,19 @@ function renderPropertiesPanel() {
 $('pr').onclick = ev => {
     const btn = ev.target.closest('[data-prop-act]');
     if (!btn) return;
-    if (btn.dataset.propAct === 'rotate') rotateSelectedFork();
-    else if (btn.dataset.propAct === 'resetRoute') {
+    const act = btn.dataset.propAct;
+    if (act === 'rotate') rotateSelectedFork();
+    else if (act === 'resetRoute') {
         const rel = AppState.project.rels[AppState.selectedId];
-        if (rel) {
-            commit(() => {
-                delete rel.sa;
-                delete rel.sb;
-                delete rel.shift;
-            });
-        }
-    } else if (btn.dataset.propAct === 'hide') hideSelectedFromDiagram();
-    else if (btn.dataset.propAct === 'delete' && confirm('Törlöd a kijelölt elem(ek)et a teljes modellből (minden diagramról)?')) {
+        if (rel) commit(() => { delete rel.sa; delete rel.sb; delete rel.shift; });
+    } else if (act === 'hide') hideSelectedFromDiagram();
+    else if (act === 'delete' && confirm('Törlöd a kijelölt elem(ek)et a teljes modellből (minden diagramról)?')) {
         deleteSelectedFromModel();
     }
 };
 
 $('pr').onfocusin = ev => {
-    if (ev.target.dataset && ev.target.dataset.o && !propSnapshot) {
-        propSnapshot = JSON.stringify(AppState.project);
-    }
+    if (ev.target.dataset?.o && !propSnapshot) propSnapshot = JSON.stringify(AppState.project);
 };
 
 $('pr').oninput = ev => {
@@ -409,7 +399,7 @@ $('pr').oninput = ev => {
     if (obj) {
         obj[input.dataset.k] = input.value;
         saveProjectState();
-        canvasWrap.innerHTML = renderDiagramSvg();
+        renderCanvas();
         renderExplorerTree();
     }
 };
@@ -429,14 +419,24 @@ $('pr').onchange = ev => {
 
 // --- Központi felületfrissítés (Mediator) ---
 
+function getStatusMessage(diagram) {
+    if (!diagram) return 'Hozz létre egy diagramot a kezdéshez';
+    if (AppState.pendingSourceId) return 'Válaszd ki a cél elemet…';
+    if (AppState.activeTool) {
+        if (AppState.activeTool === 'Activation') return 'Kattints egy életvonalra vagy szereplőre az aktivációs sáv elhelyezéséhez';
+        return DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool)
+            ? 'Kattints a vászonra az elhelyezéshez'
+            : 'Kattints a forrás elemre';
+    }
+    return AppState.selectedIds.length > 1 ? `${AppState.selectedIds.length} elem kijelölve` : '';
+}
+
 function refreshUI(forceFit = false) {
     ensureValidDiagram();
     if (forceFit || AppState.currentDiagramId !== lastRenderedDiagramId) {
         lastRenderedDiagramId = AppState.currentDiagramId;
-        AppState.activeTool = null;
-        AppState.pendingSourceId = null;
+        clearActiveTool();
         clearSelection();
-        previewPos = null;
         fitViewToDiagram();
     }
     const validSelected = AppState.selectedIds.filter(id => AppState.project.els[id] || AppState.project.rels[id]);
@@ -444,23 +444,9 @@ function refreshUI(forceFit = false) {
         setSelection(validSelected, AppState.selectedId);
     }
 
-    canvasWrap.innerHTML = renderDiagramSvg();
+    renderCanvas();
     renderPalette();
     renderExplorerTree();
     renderPropertiesPanel();
-
-    const diagram = currentDiagram();
-    $('st').textContent = !diagram
-        ? 'Hozz létre egy diagramot a kezdéshez'
-        : AppState.pendingSourceId
-            ? 'Válaszd ki a cél elemet…'
-            : AppState.activeTool
-                ? (AppState.activeTool === 'Activation'
-                    ? 'Kattints egy életvonalra vagy szereplőre az aktivációs sáv elhelyezéséhez'
-                    : DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool)
-                        ? 'Kattints a vászonra az elhelyezéshez'
-                        : 'Kattints a forrás elemre')
-                : AppState.selectedIds.length > 1
-                    ? `${AppState.selectedIds.length} elem kijelölve`
-                    : '';
+    $('st').textContent = getStatusMessage(currentDiagram());
 }

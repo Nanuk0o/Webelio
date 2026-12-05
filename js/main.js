@@ -1,15 +1,14 @@
 /**
- * Alkalmazás indítása és rétegek összekötése
+ * Alkalmazás indítása és rétegek összekötése (Composition Root)
  */
 
 AppState.onChange = refreshUI;
+AppState.onBeforeMutate = flushPendingPropEdit;
 
-// Korábbi automatikusan mentett projekt visszatöltése, vagy új projekt indítása
 if (!loadSavedProjectState()) {
     initProject('Új projekt');
 }
 
-// Véletlen lapbezárás vagy navigáció előtti figyelmeztetés, ha van mentett munka
 window.addEventListener('beforeunload', ev => {
     if (hasProjectContent()) {
         ev.preventDefault();

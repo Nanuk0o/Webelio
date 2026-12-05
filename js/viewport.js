@@ -9,7 +9,7 @@ function zoomAt(mx, my, factor) {
     v.x = mx - (mx - v.x) * nextZ / v.z;
     v.y = my - (my - v.y) * nextZ / v.z;
     v.z = nextZ;
-    canvasWrap.innerHTML = renderDiagramSvg();
+    renderCanvas();
 }
 
 function zoomCenter(delta) {
@@ -33,7 +33,6 @@ function fitViewToDiagram() {
     };
 }
 
-// Globális billentyűparancsok
 document.onkeydown = ev => {
     if (/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)) return;
     const key = ev.key.toLowerCase();
@@ -47,17 +46,14 @@ document.onkeydown = ev => {
         redo();
     } else if (ev.key === 'Delete') {
         if (ev.shiftKey) {
-            if (AppState.selectedIds.length && confirm('Törlöd a kijelölt elem(ek)et a teljes modellből (minden diagramról)?')) {
+            if (getEffectiveSelectedIds().size && confirm('Törlöd a kijelölt elem(ek)et a teljes modellből (minden diagramról)?')) {
                 deleteSelectedFromModel();
             }
         } else {
             hideSelectedFromDiagram();
         }
     } else if (ev.key === 'Escape') {
-        AppState.activeTool = null;
-        AppState.pendingSourceId = null;
-        AppState.pendingSourceY = null;
-        previewPos = null;
+        clearActiveTool();
         clearSelection();
         AppState.onChange();
     }

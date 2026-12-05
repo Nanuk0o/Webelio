@@ -8,6 +8,10 @@ const LINE_ATTR = 'fill="none" stroke="var(--tx)" stroke-width="1.4"';
 const svgText = (x, y, text, extraAttrs = '') =>
     `<text x="${x}" y="${y}" text-anchor="middle" ${extraAttrs}>${escapeHtml(text)}</text>`;
 
+function renderCanvas() {
+    canvasWrap.innerHTML = renderDiagramSvg();
+}
+
 // Pálcikaember segédrajzoló
 function renderActorFigure(x, y, label) {
     const cx = x + 25;
@@ -126,7 +130,6 @@ const NODE_RENDERERS = {
     Fork: ({ x, y, w, h }) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="var(--tx)" stroke="var(--tx)"/>`,
     HistoryS: ({ cx, cy }) => `<circle cx="${cx}" cy="${cy}" r="15" ${SHAPE_ATTR}/>` + svgText(cx, cy + 4, 'H', 'font-weight="bold"'),
     HistoryD: ({ cx, cy }) => `<circle cx="${cx}" cy="${cy}" r="15" ${SHAPE_ATTR}/>` + svgText(cx, cy + 4, 'H*', 'font-weight="bold"'),
-
     Action: ({ el, x, y, w, h, cx, cy }) => `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="14" ${SHAPE_ATTR}/>` + svgText(cx, cy + 4, el.n),
 
     State: ({ el, x, y, w, h, cx, cy }) => {
@@ -143,16 +146,11 @@ const NODE_RENDERERS = {
     }
 };
 
-// Csomópont SVG felépítése
 function renderNode(node, diagram) {
     const el = AppState.project.els[node.ref];
     if (!el) return '';
     const [w, h] = getNodeDimensions(node);
-    const ctx = {
-        node, diagram, el,
-        x: node.x, y: node.y, w, h,
-        cx: node.x + w / 2, cy: node.y + h / 2
-    };
+    const ctx = { node, diagram, el, x: node.x, y: node.y, w, h, cx: node.x + w / 2, cy: node.y + h / 2 };
     const renderer = NODE_RENDERERS[el.t] || (({ el: e, x, y, w: rw, h: rh, cx, cy }) =>
         `<rect x="${x}" y="${y}" width="${rw}" height="${rh}" ${SHAPE_ATTR}/>` + svgText(cx, cy + 4, e.n)
     );
@@ -165,12 +163,10 @@ function renderNode(node, diagram) {
     return `<g class="nd${isSelected ? ' sel' : ''}" data-n="${node.id}">${inner}${resizeHandle}</g>`;
 }
 
-// Elhelyezendő elem előnézeti körvonala (kurzor közepéhez igazítva)
 function renderPlacementPreview(diagram) {
     const tool = AppState.activeTool;
-    if (!tool || !DIAGRAM_RULES[diagram.type].nodes.includes(tool) || typeof previewPos === 'undefined' || !previewPos) {
-        return '';
-    }
+    if (!tool || !DIAGRAM_RULES[diagram.type].nodes.includes(tool) || !previewPos) return '';
+
     const [w, h] = getDefaultBoxSize(tool);
     const x = previewPos[0];
     const y = diagram.type === 'sequence' && tool === 'Actor' ? 20 : previewPos[1];
@@ -181,9 +177,9 @@ function renderPlacementPreview(diagram) {
     let shapeSvg = `<rect x="${x}" y="${y}" width="${w}" height="${h}" rx="${tool === 'Activation' ? 0 : 4}" ${ghostAttr}/>`;
     if (tool === 'UseCase') {
         shapeSvg = `<ellipse cx="${cx}" cy="${cy}" rx="${w / 2}" ry="${h / 2}" ${ghostAttr}/>`;
-    } else if (tool === 'Initial' || tool === 'Final' || tool === 'FlowFinal' || tool === 'HistoryS' || tool === 'HistoryD') {
+    } else if (['Initial', 'Final', 'FlowFinal', 'HistoryS', 'HistoryD'].includes(tool)) {
         shapeSvg = `<circle cx="${cx}" cy="${cy}" r="${w / 2}" ${ghostAttr}/>`;
-    } else if (tool === 'Decision' || tool === 'Choice') {
+    } else if (DIAMOND_TYPES.has(tool)) {
         shapeSvg = `<polygon points="${cx},${y} ${x + w},${cy} ${cx},${y + h} ${x},${cy}" ${ghostAttr}/>`;
     } else if (tool === 'TimeEvent') {
         shapeSvg = `<polygon points="${x + 4},${y + 4} ${x + w - 4},${y + 4} ${x + 4},${y + h - 4} ${x + w - 4},${y + h - 4}" ${ghostAttr}/>`;
@@ -194,9 +190,8 @@ function renderPlacementPreview(diagram) {
            '</g>';
 }
 
-// Kijelölő téglalap (marquee) kirajzolása
 function renderMarqueeBox() {
-    if (typeof marqueeState === 'undefined' || !marqueeState) return '';
+    if (!marqueeState) return '';
     const x = Math.min(marqueeState.x0, marqueeState.x1);
     const y = Math.min(marqueeState.y0, marqueeState.y1);
     const w = Math.abs(marqueeState.x1 - marqueeState.x0);
@@ -205,7 +200,6 @@ function renderMarqueeBox() {
     return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="var(--ac)" fill-opacity="0.1" stroke="var(--ac)" stroke-width="1.2" stroke-dasharray="4 3" pointer-events="none"/>`;
 }
 
-// Adatfolyam végpont-pin (kis négyzet benne iránynyíllal) kirajzolása
 function renderPinBox(pt, dirVec) {
     const size = 12;
     const half = size / 2;
@@ -216,7 +210,49 @@ function renderPinBox(pt, dirVec) {
            `</g>`;
 }
 
-// Kapcsolat (él) SVG felépítése
+function computeSequenceEdgeLayout(rel, sourceNode, targetNode, seqState, labelText) {
+    const y = rel.y || 130;
+    const cxA = sourceNode.x + sourceNode.w / 2;
+    const cxB = targetNode.x + targetNode.w / 2;
+
+    if (sourceNode === targetNode) {
+        if (rel.t === 'Reply') {
+            const selfBar = seqState.bars.find(b => b.nodeRef === rel.a && b.isSelf && b.replyId === rel.id)
+                || seqState.bars
+                    .filter(b => b.nodeRef === rel.a && b.isSelf && b.startY <= y + 40)
+                    .sort((p, q) => Math.abs(p.endY - y) - Math.abs(q.endY - y))[0];
+            const barRight = selfBar ? selfBar.x + 10 : cxA + 10;
+            const outerBar = seqState.getOuterBar(rel.a, selfBar ? selfBar.startY - 22 : y, selfBar ? selfBar.depth : 99);
+            const targetX = outerBar ? outerBar.x + 10 : cxA;
+            const replyTopY = selfBar ? selfBar.endY : y;
+            const replyBotY = replyTopY + 18;
+            return {
+                pts: [[barRight, replyTopY], [barRight + 32, replyTopY], [barRight + 32, replyBotY], [targetX, replyBotY]],
+                labelX: barRight + 38 + labelText.length * 3,
+                labelY: (replyTopY + replyBotY) / 2 + 4
+            };
+        }
+        const myBar = seqState.bars.find(b => b.msgId === rel.id);
+        const barRight = myBar ? myBar.x + 10 : cxA + 10;
+        const parentBar = seqState.getOuterBar(rel.a, y, myBar ? myBar.depth : 1);
+        const startX = parentBar ? parentBar.x + 10 : cxA;
+        return {
+            pts: [[startX, y], [barRight + 32, y], [barRight + 32, y + 22], [barRight, y + 22]],
+            labelX: barRight + 38 + labelText.length * 3,
+            labelY: y + 15
+        };
+    }
+
+    const dir = cxB > cxA ? 1 : -1;
+    const startBounds = seqState.getActiveXBounds(rel.a, y, cxA);
+    const endBounds = seqState.getActiveXBounds(rel.b, y, cxB);
+    const x1 = dir > 0 ? startBounds.right : startBounds.left;
+    const x2 = rel.t === 'Create'
+        ? (dir > 0 ? targetNode.x : targetNode.x + targetNode.w)
+        : (dir > 0 ? endBounds.left : endBounds.right);
+    return { pts: [[x1, y], [x2, y]], labelX: (x1 + x2) / 2, labelY: y - 5 };
+}
+
 function renderEdge(edgeRef, diagram, routedPaths, seqState, isExport = false) {
     const rel = AppState.project.rels[edgeRef.ref];
     const sourceNode = rel && findNode(rel.a);
@@ -241,46 +277,7 @@ function renderEdge(edgeRef, diagram, routedPaths, seqState, isExport = false) {
     let pts, labelX, labelY, multStart = '', multEnd = '', pinDecorations = '';
 
     if (diagram.type === 'sequence') {
-        const y = rel.y || 130;
-        const cxA = sourceNode.x + sourceNode.w / 2;
-        const cxB = targetNode.x + targetNode.w / 2;
-
-        if (sourceNode === targetNode) {
-            if (rel.t === 'Reply') {
-                const selfBar = seqState.bars
-                    .filter(b => b.nodeRef === rel.a && b.isSelf && b.replyId === rel.id)[0]
-                    || seqState.bars
-                        .filter(b => b.nodeRef === rel.a && b.isSelf && b.startY <= y + 40)
-                        .sort((p, q) => Math.abs(p.endY - y) - Math.abs(q.endY - y))[0];
-                const barRight = selfBar ? selfBar.x + 10 : cxA + 10;
-                const outerBar = seqState.getOuterBar(rel.a, selfBar ? selfBar.startY - 22 : y, selfBar ? selfBar.depth : 99);
-                const targetX = outerBar ? outerBar.x + 10 : cxA;
-                const replyTopY = selfBar ? selfBar.endY : y;
-                const replyBotY = replyTopY + 18;
-                pts = [[barRight, replyTopY], [barRight + 32, replyTopY], [barRight + 32, replyBotY], [targetX, replyBotY]];
-                labelX = barRight + 38 + labelText.length * 3;
-                labelY = (replyTopY + replyBotY) / 2 + 4;
-            } else {
-                const myBar = seqState.bars.find(b => b.msgId === rel.id);
-                const barRight = myBar ? myBar.x + 10 : cxA + 10;
-                const parentBar = seqState.getOuterBar(rel.a, y, myBar ? myBar.depth : 1);
-                const startX = parentBar ? parentBar.x + 10 : cxA;
-                pts = [[startX, y], [barRight + 32, y], [barRight + 32, y + 22], [barRight, y + 22]];
-                labelX = barRight + 38 + labelText.length * 3;
-                labelY = y + 15;
-            }
-        } else {
-            const dir = cxB > cxA ? 1 : -1;
-            const startBounds = seqState.getActiveXBounds(rel.a, y, cxA);
-            const endBounds = seqState.getActiveXBounds(rel.b, y, cxB);
-            const x1 = dir > 0 ? startBounds.right : startBounds.left;
-            const x2 = rel.t === 'Create'
-                ? (dir > 0 ? targetNode.x : targetNode.x + targetNode.w)
-                : (dir > 0 ? endBounds.left : endBounds.right);
-            pts = [[x1, y], [x2, y]];
-            labelX = (x1 + x2) / 2;
-            labelY = y - 5;
-        }
+        ({ pts, labelX, labelY } = computeSequenceEdgeLayout(rel, sourceNode, targetNode, seqState, labelText));
     } else if (sourceNode === targetNode) {
         const [w, h] = getNodeDimensions(sourceNode);
         if (CONTAINER_TYPES.has(AppState.project.els[sourceNode.ref].t)) {
@@ -342,7 +339,6 @@ function renderEdge(edgeRef, diagram, routedPaths, seqState, isExport = false) {
     const pathD = 'M' + pts.map(p => p.join(',')).join('L');
     const isSelected = isSelectedId(rel.id);
 
-    // Végpontfogantyúk (ki/bemeneti oldal áthúzásához) csak 1 kijelölt nem-szekvencia él esetén
     let endHandles = '';
     if (!isExport && isSelected && AppState.selectedIds.length === 1 && diagram.type !== 'sequence' && sourceNode !== targetNode && pts.length >= 2) {
         const pStart = pts[0];
@@ -361,7 +357,6 @@ function renderEdge(edgeRef, diagram, routedPaths, seqState, isExport = false) {
            multStart + multEnd + '</g>';
 }
 
-// Nyílhegy-markerek
 const buildMarker = (id, width, refX, pathD, fill) =>
     `<marker id="${id}" viewBox="0 0 ${width} 10" markerWidth="${width}" markerHeight="10" markerUnits="userSpaceOnUse" refX="${refX}" refY="5" orient="auto-start-reverse"><path d="${pathD}" fill="${fill}" stroke="var(--tx)" stroke-width="1.4"/></marker>`;
 
@@ -381,7 +376,6 @@ function buildDefs(withGrid) {
     return MARKER_DEFS.replace(/<pattern[\s\S]*<\/pattern>/, pat);
 }
 
-// Teljes SVG generálása (isExport = true esetén csak az elemek befoglaló területe)
 function renderDiagramSvg(isExport = false) {
     const diagram = currentDiagram();
     const svgHead = 'xmlns="http://www.w3.org/2000/svg" font-family="Segoe UI,Ubuntu,Arial,sans-serif" font-size="12" fill="var(--tx)" stroke="none"';

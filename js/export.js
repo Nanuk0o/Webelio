@@ -3,9 +3,7 @@
  */
 
 function buildStandaloneSvg() {
-    if (typeof flushPendingPropEdit === 'function') {
-        flushPendingPropEdit();
-    }
+    AppState.onBeforeMutate();
     const prevSel = AppState.selectedId;
     const prevSelIds = [...AppState.selectedIds];
     clearSelection();
