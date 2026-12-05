@@ -1,5 +1,5 @@
 /**
- * Vászon-interakció: egér, drag & drop, nagyítás, mozgatás, billentyűparancsok
+ * Vászon-interakció: egér, drag & drop, elemelhelyezés és mozgatás
  */
 
 const canvasWrap = $('cw');
@@ -115,6 +115,7 @@ function insertSequenceRelationAt(diagram, type, srcRef, dstRef, clickY) {
         const tn = findNode(dstRef);
         if (tn) tn.y = insertY - 17;
     }
+    saveProjectState();
 }
 
 // Egér lenyomása a vásznon
@@ -402,7 +403,6 @@ document.onmousemove = ev => {
             if (typeof dragState.seqRel.actEnd === 'number') {
                 dragState.seqRel.actEnd += dy;
             }
-            // Ha a Reply nyilat közvetlenül húzod, a hozzá tartozó sáv vége is kövesse
             if (dragState.seqRel.t === 'Reply') {
                 const callRel = findMatchingCallForReply(diagram, dragState.seqRel);
                 if (callRel) {
@@ -449,6 +449,7 @@ function finishDrag() {
     if (dragState.moved) {
         AppState.history.push(dragState.snapshot);
         AppState.future = [];
+        saveProjectState();
     }
     dragState = null;
     AppState.onChange();
@@ -457,38 +458,7 @@ function finishDrag() {
 document.onmouseup = finishDrag;
 window.onblur = finishDrag;
 
-// Nagyítás és illesztés
-function zoomAt(mx, my, factor) {
-    if (!currentDiagram()) return;
-    const v = AppState.view;
-    const nextZ = Math.min(3, Math.max(0.2, v.z * factor));
-    v.x = mx - (mx - v.x) * nextZ / v.z;
-    v.y = my - (my - v.y) * nextZ / v.z;
-    v.z = nextZ;
-    canvasWrap.innerHTML = renderDiagramSvg();
-}
-
-function zoomCenter(delta) {
-    zoomAt(canvasWrap.clientWidth / 2, canvasWrap.clientHeight / 2, 1 + delta);
-}
-
-function fitViewToDiagram() {
-    const diagram = currentDiagram();
-    if (!diagram || !diagram.nodes.length) {
-        AppState.view = { x: 20, y: 20, z: 1 };
-        return;
-    }
-    const box = getDiagramBounds(diagram);
-    const W = canvasWrap.clientWidth || 800;
-    const H = canvasWrap.clientHeight || 500;
-    const z = Math.min(1, W / box.w, H / box.h);
-    AppState.view = {
-        z,
-        x: (W - box.w * z) / 2 - box.x * z,
-        y: (H - box.h * z) / 2 - box.y * z
-    };
-}
-
+// Egérgörgős nagyítás és segédkattintás
 canvasWrap.onwheel = ev => {
     ev.preventDefault();
     if (!currentDiagram()) return;
@@ -512,33 +482,4 @@ canvasWrap.ondrop = ev => {
     const dropType = diagram.type === 'sequence' && el.t === 'Class' ? 'Lifeline' : el.t;
     const [cx, cy] = getCenteredPlacementPos(dropType, px, py);
     placeExistingElement(elementId, cx, cy);
-};
-
-// Globális billentyűparancsok
-document.onkeydown = ev => {
-    if (/INPUT|TEXTAREA|SELECT/.test(ev.target.tagName)) return;
-    const key = ev.key.toLowerCase();
-    const mod = ev.ctrlKey || ev.metaKey;
-
-    if (mod && key === 'z') {
-        ev.preventDefault();
-        ev.shiftKey ? redo() : undo();
-    } else if (mod && key === 'y') {
-        ev.preventDefault();
-        redo();
-    } else if (ev.key === 'Delete') {
-        if (ev.shiftKey) {
-            if (AppState.selectedId && confirm('Törlöd a teljes modellből (minden diagramról)?')) {
-                deleteSelectedFromModel();
-            }
-        } else {
-            hideSelectedFromDiagram();
-        }
-    } else if (ev.key === 'Escape') {
-        AppState.activeTool = null;
-        AppState.pendingSourceId = null;
-        AppState.pendingSourceY = null;
-        previewPos = null;
-        AppState.onChange();
-    }
 };
