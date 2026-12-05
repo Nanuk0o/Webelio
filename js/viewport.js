@@ -47,7 +47,7 @@ document.onkeydown = ev => {
         redo();
     } else if (ev.key === 'Delete') {
         if (ev.shiftKey) {
-            if (AppState.selectedId && confirm('Törlöd a teljes modellből (minden diagramról)?')) {
+            if (AppState.selectedIds.length && confirm('Törlöd a kijelölt elem(ek)et a teljes modellből (minden diagramról)?')) {
                 deleteSelectedFromModel();
             }
         } else {
@@ -58,6 +58,7 @@ document.onkeydown = ev => {
         AppState.pendingSourceId = null;
         AppState.pendingSourceY = null;
         previewPos = null;
+        clearSelection();
         AppState.onChange();
     }
 };

@@ -7,9 +7,10 @@ function buildStandaloneSvg() {
         flushPendingPropEdit();
     }
     const prevSel = AppState.selectedId;
-    AppState.selectedId = null;
+    const prevSelIds = [...AppState.selectedIds];
+    clearSelection();
     const markup = renderDiagramSvg(true);
-    AppState.selectedId = prevSel;
+    setSelection(prevSelIds, prevSel);
 
     const styles = getComputedStyle(document.documentElement);
     return markup.replace(/var\((--[\w-]+)\)/g, (_, varName) => styles.getPropertyValue(varName).trim());

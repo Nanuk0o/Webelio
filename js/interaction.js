@@ -1,11 +1,12 @@
 /**
- * Vászon-interakció: egér, drag & drop, elemelhelyezés és mozgatás
+ * Vászon-interakció: egér, drag & drop, elemelhelyezés, többszörös kijelölés és mozgatás
  */
 
 const canvasWrap = $('cw');
 let panState = null;
 let dragState = null;
 let previewPos = null;
+let marqueeState = null;
 
 // Képernyőkoordináta átalakítása modellkoordinátává
 const toModelPos = ev => {
@@ -118,6 +119,176 @@ function insertSequenceRelationAt(diagram, type, srcRef, dstRef, clickY) {
     saveProjectState();
 }
 
+// Csoportos mozgatáshoz összegyűjti az érintett csomópontokat és a velük együtt mozgó kapcsolatokat (szekvenciaüzeneteket is)
+function collectGroupMoveTargets(diagram, selectedIds) {
+    const movedNodesMap = new Map();
+    const addNode = n => {
+        if (n && !movedNodesMap.has(n.id)) {
+            movedNodesMap.set(n.id, { node: n, x0: n.x, y0: n.y });
+        }
+    };
+
+    selectedIds.forEach(ref => {
+        const n = findNode(ref);
+        if (!n) return;
+        addNode(n);
+        const t = AppState.project.els[n.ref]?.t;
+        if (CONTAINER_TYPES.has(t)) {
+            const [w, h] = getNodeDimensions(n);
+            diagram.nodes.forEach(k => {
+                const c = getNodeCenter(k);
+                if (k !== n && c[0] > n.x && c[0] < n.x + w && c[1] > n.y && c[1] < n.y + h) {
+                    addNode(k);
+                }
+            });
+        }
+        if (diagram.type === 'sequence' && (t === 'Lifeline' || t === 'Actor')) {
+            diagram.nodes.forEach(k => {
+                const elK = AppState.project.els[k.ref];
+                if (elK && elK.t === 'Activation' && elK.host === n.ref) {
+                    addNode(k);
+                }
+            });
+        }
+    });
+
+    const movedNodeRefs = new Set([...movedNodesMap.values()].map(item => item.node.ref));
+    const movedSeqRelsMap = new Map();
+    const addSeqRel = rel => {
+        if (rel && !movedSeqRelsMap.has(rel.id)) {
+            movedSeqRelsMap.set(rel.id, {
+                rel,
+                y0: rel.y || 130,
+                actEnd0: typeof rel.actEnd === 'number' ? rel.actEnd : null
+            });
+        }
+    };
+
+    if (diagram.type === 'sequence') {
+        selectedIds.forEach(id => {
+            const rel = AppState.project.rels[id];
+            if (rel && diagram.edges.some(e => e.ref === rel.id)) {
+                addSeqRel(rel);
+            }
+        });
+        diagram.edges.forEach(e => {
+            const rel = AppState.project.rels[e.ref];
+            if (!rel) return;
+            if (movedNodeRefs.has(rel.a) && movedNodeRefs.has(rel.b)) {
+                addSeqRel(rel);
+            }
+        });
+    }
+
+    return {
+        nodes: [...movedNodesMap.values()],
+        seqRels: [...movedSeqRelsMap.values()]
+    };
+}
+
+// A téglalapos kijelölés befoglaló dobozán belül (teljesen) lévő kapcsolatok és aktivációs sávok összegyűjtése
+function getEdgesInsideBox(diagram, minX, minY, maxX, maxY) {
+    const insideEdgeIds = [];
+    const routed = diagram.type === 'sequence' ? {} : computeOrthogonalRoutes(diagram);
+
+    diagram.edges.forEach(e => {
+        const rel = AppState.project.rels[e.ref];
+        if (!rel) return;
+        const a = findNode(rel.a);
+        const b = findNode(rel.b);
+        if (!a || !b) return;
+
+        if (diagram.type === 'sequence') {
+            const y = rel.y || 130;
+            const cxA = a.x + a.w / 2;
+            const cxB = b.x + b.w / 2;
+            const xMin = Math.min(cxA, cxB) - 5;
+            const xMax = Math.max(cxA, cxB) + (a === b ? 30 : 5);
+            // A hívás nyíl és a belőle induló aktivációs sáv akkor jelölődik ki, ha a hívás nyíl befoglalója a téglalapon belül van
+            const yMax = a === b ? y + 22 : y;
+            if (xMin >= minX && xMax <= maxX && y >= minY && yMax <= maxY) {
+                insideEdgeIds.push(rel.id);
+            }
+        } else {
+            const pts = routed[rel.id];
+            if (pts && pts.length) {
+                const fullyEnclosed = pts.every(([px, py]) => px >= minX && px <= maxX && py >= minY && py <= maxY);
+                if (fullyEnclosed) insideEdgeIds.push(rel.id);
+            }
+        }
+    });
+
+    return insideEdgeIds;
+}
+
+// A renderDiagramSvg kiterjesztése, hogy az AppState.onChange() és minden más újrarenderelés is
+// megtartsa többszörös kijelöléskor a kijelölt szekvencia-üzenetekhez tartozó aktivációs sávok kijelölését
+if (typeof renderDiagramSvg === 'function' && !renderDiagramSvg.__multiSelectWrapped) {
+    const _baseRenderDiagramSvg = renderDiagramSvg;
+    renderDiagramSvg = function () {
+        const selectedIds = Array.isArray(AppState.selectedIds) ? AppState.selectedIds : [];
+        const diagram = currentDiagram();
+
+        if (!diagram || diagram.type !== 'sequence' || selectedIds.length <= 1) {
+            return _baseRenderDiagramSvg();
+        }
+
+        const origSelectedId = AppState.selectedId;
+        const baseSvg = _baseRenderDiagramSvg();
+
+        const selectedRelIds = selectedIds.filter(id => AppState.project.rels && AppState.project.rels[id]);
+        if (!selectedRelIds.length) return baseSvg;
+
+        const parser = new DOMParser();
+        const baseDoc = parser.parseFromString(baseSvg, 'image/svg+xml');
+        const baseSvgEl = baseDoc.documentElement;
+        if (!baseSvgEl || baseSvgEl.tagName.toLowerCase() !== 'svg') return baseSvg;
+
+        selectedRelIds.forEach(relId => {
+            if (relId === origSelectedId) return;
+            let singleSvg = '';
+            try {
+                AppState.selectedId = relId;
+                singleSvg = _baseRenderDiagramSvg();
+            } finally {
+                AppState.selectedId = origSelectedId;
+            }
+            const singleDoc = parser.parseFromString(singleSvg, 'image/svg+xml');
+
+            // 1. A hívás nyíl <g data-e="relId"> cseréje a kijelölt verzióra
+            const targetEdge = baseDoc.querySelector(`[data-e="${relId}"]`);
+            const selectedEdge = singleDoc.querySelector(`[data-e="${relId}"]`);
+            if (targetEdge && selectedEdge) {
+                targetEdge.replaceWith(baseDoc.importNode(selectedEdge, true));
+            }
+
+            // 2. Ha az aktivációs sáv külön van rajzolva (nem a data-e csoporton belül), a data-act-rz fogantyú
+            // és az előtte lévő aktivációs téglalap átvétele a kijelölt renderből
+            const targetHandle = baseDoc.querySelector(`[data-act-rz="${relId}"]`);
+            const selectedHandle = singleDoc.querySelector(`[data-act-rz="${relId}"]`);
+            if (targetHandle && selectedHandle) {
+                const targetPrev = targetHandle.previousElementSibling;
+                const selectedPrev = selectedHandle.previousElementSibling;
+                if (targetPrev && selectedPrev &&
+                    targetPrev.tagName.toLowerCase() === 'rect' &&
+                    selectedPrev.tagName.toLowerCase() === 'rect' &&
+                    !targetPrev.hasAttribute('data-n') &&
+                    !targetPrev.hasAttribute('data-e')) {
+                    targetPrev.replaceWith(baseDoc.importNode(selectedPrev, true));
+                }
+                targetHandle.replaceWith(baseDoc.importNode(selectedHandle, true));
+            }
+        });
+
+        return new XMLSerializer().serializeToString(baseSvgEl);
+    };
+    renderDiagramSvg.__multiSelectWrapped = true;
+}
+
+function renderCanvas() {
+    canvasWrap.innerHTML = renderDiagramSvg();
+}
+
 // Egér lenyomása a vásznon
 canvasWrap.onmousedown = ev => {
     const diagram = currentDiagram();
@@ -132,6 +303,7 @@ canvasWrap.onmousedown = ev => {
 
     const actHandle = ev.target.closest('[data-act-rz]');
     const nodeActHandle = ev.target.closest('[data-node-act-rz]');
+    const endPortHandle = ev.target.closest('[data-ep]');
     const nodeGroup = ev.target.closest('[data-n]');
     const edgeGroup = ev.target.closest('[data-e]');
     const resizeHandle = ev.target.closest('[data-rz]');
@@ -142,7 +314,7 @@ canvasWrap.onmousedown = ev => {
     if (nodeActHandle && diagram.type === 'sequence') {
         const actNode = diagram.nodes.find(q => q.id === nodeActHandle.dataset.nodeActRz);
         if (actNode) {
-            AppState.selectedId = actNode.ref;
+            setSelection([actNode.ref], actNode.ref);
             dragState = {
                 actNode,
                 snapshot: JSON.stringify(AppState.project),
@@ -159,7 +331,7 @@ canvasWrap.onmousedown = ev => {
         if (msgRel) {
             const replyRel = actHandle.dataset.actReply ? AppState.project.rels[actHandle.dataset.actReply] : null;
             const minOffset = msgRel.a === msgRel.b ? 34 : 12;
-            AppState.selectedId = msgRel.id;
+            setSelection([msgRel.id], msgRel.id);
             dragState = {
                 actRel: msgRel,
                 replyRel,
@@ -179,6 +351,25 @@ canvasWrap.onmousedown = ev => {
             snapshot: JSON.stringify(AppState.project),
             moved: false
         };
+        return;
+    }
+
+    // Él ki- vagy bemeneti végpontjának áthúzása a csomópont másik oldalára
+    if (endPortHandle && edgeGroup && diagram.type !== 'sequence') {
+        const rel = AppState.project.rels[edgeGroup.dataset.e];
+        const endType = endPortHandle.dataset.ep; // 'start' vagy 'end'
+        const hostNode = rel && findNode(endType === 'start' ? rel.a : rel.b);
+        if (rel && hostNode) {
+            setSelection([rel.id], rel.id);
+            dragState = {
+                edgePortRel: rel,
+                endType,
+                hostNode,
+                snapshot: JSON.stringify(AppState.project),
+                moved: false
+            };
+            AppState.onChange();
+        }
         return;
     }
 
@@ -254,7 +445,7 @@ canvasWrap.onmousedown = ev => {
     if (labelEl && edgeGroup) {
         const rel = AppState.project.rels[edgeGroup.dataset.e];
         const key = labelEl.dataset.lk;
-        AppState.selectedId = rel.id;
+        setSelection([rel.id], rel.id);
         dragState = {
             labelRel: rel,
             key,
@@ -268,40 +459,74 @@ canvasWrap.onmousedown = ev => {
         return;
     }
 
-    // Csomópont kijelölése és mozgatásának indítása
+    const additive = ev.shiftKey || ev.ctrlKey || ev.metaKey;
+
+    // Csomópont kijelölése és csoportos/egyéni mozgatásának indítása
     if (targetNode) {
-        AppState.selectedId = targetNode.ref;
-        const targetType = AppState.project.els[targetNode.ref]?.t;
+        if (additive) {
+            toggleSelection(targetNode.ref);
+            AppState.onChange();
+            return;
+        }
+        if (!isSelectedId(targetNode.ref)) {
+            setSelection([targetNode.ref], targetNode.ref);
+        } else {
+            AppState.selectedId = targetNode.ref;
+        }
+
+        const targets = collectGroupMoveTargets(diagram, AppState.selectedIds);
+        const anchorNode = targetNode;
+        const targetType = AppState.project.els[anchorNode.ref]?.t;
+
         dragState = {
-            node: targetNode,
-            isActNode: targetType === 'Activation',
-            ox: px - targetNode.x,
-            oy: py - targetNode.y,
+            groupMove: true,
+            anchorX0: anchorNode.x,
+            anchorY0: anchorNode.y,
+            lockX: targets.nodes.length === 1 && targetType === 'Activation',
+            ox: px - anchorNode.x,
+            oy: py - anchorNode.y,
+            items: targets.nodes,
+            seqRels: targets.seqRels,
             snapshot: JSON.stringify(AppState.project),
-            moved: false,
-            children: []
+            moved: false
         };
-        if (CONTAINER_TYPES.has(targetType)) {
-            const [w, h] = getNodeDimensions(targetNode);
-            diagram.nodes.forEach(k => {
-                const c = getNodeCenter(k);
-                if (k !== targetNode && c[0] > targetNode.x && c[0] < targetNode.x + w && c[1] > targetNode.y && c[1] < targetNode.y + h) {
-                    dragState.children.push([k, k.x - targetNode.x, k.y - targetNode.y]);
-                }
-            });
-        }
-        if (diagram.type === 'sequence' && (targetType === 'Lifeline' || targetType === 'Actor')) {
-            diagram.nodes.forEach(k => {
-                const elK = AppState.project.els[k.ref];
-                if (elK && elK.t === 'Activation' && elK.host === targetNode.ref) {
-                    dragState.children.push([k, k.x - targetNode.x, k.y - targetNode.y]);
-                }
-            });
-        }
     } else if (edgeGroup) {
-        AppState.selectedId = edgeGroup.dataset.e;
+        const relId = edgeGroup.dataset.e;
+        if (additive) {
+            toggleSelection(relId);
+            AppState.onChange();
+            return;
+        }
+        if (!isSelectedId(relId)) {
+            setSelection([relId], relId);
+        } else {
+            AppState.selectedId = relId;
+        }
+
+        // Ha több elem (pl. csomópontok + kapcsolatok együtt) van kijelölve, és egy kijelölt kapcsolatot húzunk
+        if (AppState.selectedIds.length > 1) {
+            const targets = collectGroupMoveTargets(diagram, AppState.selectedIds);
+            if (targets.nodes.length > 0 || targets.seqRels.length > 0) {
+                const refNode = targets.nodes[0]?.node;
+                dragState = {
+                    groupMove: true,
+                    anchorX0: refNode ? refNode.x : 0,
+                    anchorY0: refNode ? refNode.y : 0,
+                    lockX: false,
+                    ox: px - (refNode ? refNode.x : 0),
+                    oy: py - (refNode ? refNode.y : 0),
+                    items: targets.nodes,
+                    seqRels: targets.seqRels,
+                    snapshot: JSON.stringify(AppState.project),
+                    moved: false
+                };
+                AppState.onChange();
+                return;
+            }
+        }
+
+        const rel = AppState.project.rels[relId];
         if (diagram.type === 'sequence') {
-            const rel = AppState.project.rels[AppState.selectedId];
             dragState = {
                 seqRel: rel,
                 oy: py - (rel.y || 130),
@@ -310,7 +535,18 @@ canvasWrap.onmousedown = ev => {
             };
         }
     } else {
-        AppState.selectedId = null;
+        // Üres területre kattintás: téglalapos (marquee) kijelölés indítása
+        const baseSelection = additive ? [...AppState.selectedIds] : [];
+        if (!additive) {
+            clearSelection();
+        }
+        marqueeState = {
+            x0: px,
+            y0: py,
+            x1: px,
+            y1: py,
+            baseSelection
+        };
     }
     AppState.onChange();
 };
@@ -319,7 +555,7 @@ canvasWrap.onmousedown = ev => {
 canvasWrap.onmousemove = ev => {
     const diagram = currentDiagram();
     if (!diagram) return;
-    if (AppState.activeTool && DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool) && !panState && !dragState) {
+    if (AppState.activeTool && DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool) && !panState && !dragState && !marqueeState) {
         const [px, py] = toModelPos(ev);
         if (AppState.activeTool === 'Activation' && diagram.type === 'sequence') {
             const hostRef = resolveSequenceHostRef(diagram, null, px, py, 80);
@@ -334,37 +570,62 @@ canvasWrap.onmousemove = ev => {
         } else {
             previewPos = getCenteredPlacementPos(AppState.activeTool, px, py);
         }
-        canvasWrap.innerHTML = renderDiagramSvg();
+        renderCanvas();
     }
 };
 
 canvasWrap.onmouseleave = () => {
     if (previewPos) {
         previewPos = null;
-        canvasWrap.innerHTML = renderDiagramSvg();
+        renderCanvas();
     }
 };
 
-// Egér mozgatása (húzás / eltolás)
+// Egér mozgatása (húzás / eltolás / téglalapos kijelölés)
 document.onmousemove = ev => {
     if (panState) {
         AppState.view.x = panState.vx + ev.clientX - panState.sx;
         AppState.view.y = panState.vy + ev.clientY - panState.sy;
-        canvasWrap.innerHTML = renderDiagramSvg();
+        renderCanvas();
         return;
     }
-    if (!dragState) return;
 
-    const [px, py] = toModelPos(ev);
     const diagram = currentDiagram();
     if (!diagram) return;
+
+    if (marqueeState) {
+        const [px, py] = toModelPos(ev);
+        marqueeState.x1 = px;
+        marqueeState.y1 = py;
+        const minX = Math.min(marqueeState.x0, marqueeState.x1);
+        const maxX = Math.max(marqueeState.x0, marqueeState.x1);
+        const minY = Math.min(marqueeState.y0, marqueeState.y1);
+        const maxY = Math.max(marqueeState.y0, marqueeState.y1);
+
+        // Minden elemnél teljes befoglalásos kijelölés: csak az jelölődik ki, amelyik teljesen a téglalapon belül van
+        const insideNodeRefs = diagram.nodes
+            .filter(n => {
+                const [w, h] = getNodeDimensions(n);
+                return n.x >= minX && n.x + w <= maxX && n.y >= minY && n.y + h <= maxY;
+            })
+            .map(n => n.ref);
+
+        const insideEdgeIds = getEdgesInsideBox(diagram, minX, minY, maxX, maxY);
+
+        setSelection([...marqueeState.baseSelection, ...insideNodeRefs, ...insideEdgeIds]);
+        renderCanvas();
+        return;
+    }
+
+    if (!dragState) return;
+    const [px, py] = toModelPos(ev);
 
     if (dragState.actNode) {
         const nextH = Math.max(12, snapToGrid(py - dragState.actNode.y));
         if (dragState.actNode.h !== nextH) {
             dragState.actNode.h = nextH;
             dragState.moved = true;
-            canvasWrap.innerHTML = renderDiagramSvg();
+            renderCanvas();
         }
     } else if (dragState.actRel) {
         const nextEnd = Math.max(dragState.minY, snapToGrid(py));
@@ -374,7 +635,15 @@ document.onmousemove = ev => {
                 dragState.replyRel.y = nextEnd;
             }
             dragState.moved = true;
-            canvasWrap.innerHTML = renderDiagramSvg();
+            renderCanvas();
+        }
+    } else if (dragState.edgePortRel) {
+        const nextSide = getNearestNodeSide(dragState.hostNode, px, py);
+        const prop = dragState.endType === 'start' ? 'sa' : 'sb';
+        if (dragState.edgePortRel[prop] !== nextSide) {
+            dragState.edgePortRel[prop] = nextSide;
+            dragState.moved = true;
+            renderCanvas();
         }
     } else if (dragState.labelRel) {
         dragState.labelRel.lo = dragState.labelRel.lo || {};
@@ -383,7 +652,7 @@ document.onmousemove = ev => {
             dragState.originOffset[1] + py - dragState.sy
         ];
         dragState.moved = true;
-        canvasWrap.innerHTML = renderDiagramSvg();
+        renderCanvas();
     } else if (dragState.isResize) {
         const n = dragState.node;
         const w = Math.max(60, snapToGrid(px - n.x));
@@ -392,7 +661,7 @@ document.onmousemove = ev => {
             n.w = w;
             n.h = h;
             dragState.moved = true;
-            canvasWrap.innerHTML = renderDiagramSvg();
+            renderCanvas();
         }
     } else if (dragState.seqRel) {
         const oldY = dragState.seqRel.y || 130;
@@ -415,27 +684,60 @@ document.onmousemove = ev => {
                 const targetNode = findNode(dragState.seqRel.b);
                 if (targetNode) targetNode.y = y - 17;
             }
-            canvasWrap.innerHTML = renderDiagramSvg();
+            renderCanvas();
         }
-    } else {
-        const n = dragState.node;
-        const nx = dragState.isActNode ? n.x : snapToGrid(px - dragState.ox);
+    } else if (dragState.groupMove) {
+        const nx = dragState.lockX ? dragState.anchorX0 : snapToGrid(px - dragState.ox);
         const ny = snapToGrid(py - dragState.oy);
-        if (nx !== n.x || ny !== n.y) {
-            dragState.moved = true;
-            n.x = nx;
-            n.y = ny;
-            dragState.children.forEach(([child, dx, dy]) => {
-                child.x = nx + dx;
-                child.y = ny + dy;
+        const dx = nx - dragState.anchorX0;
+        const dy = ny - dragState.anchorY0;
+
+        if (dx !== 0 || dy !== 0 || dragState.moved) {
+            let changed = false;
+            const movedNodeRefs = new Set();
+
+            dragState.items.forEach(item => {
+                movedNodeRefs.add(item.node.ref);
+                const elT = AppState.project.els[item.node.ref]?.t;
+                const targetX = (elT === 'Activation' && dragState.items.length === 1) ? item.x0 : item.x0 + dx;
+                const targetY = item.y0 + dy;
+                if (item.node.x !== targetX || item.node.y !== targetY) {
+                    item.node.x = targetX;
+                    item.node.y = targetY;
+                    changed = true;
+                }
             });
-            if (diagram.type === 'sequence') {
+
+            if (diagram.type === 'sequence' && Array.isArray(dragState.seqRels)) {
+                dragState.seqRels.forEach(sItem => {
+                    const targetY = Math.max(100, sItem.y0 + dy);
+                    if (sItem.rel.y !== targetY) {
+                        const actualDy = targetY - sItem.y0;
+                        sItem.rel.y = targetY;
+                        if (typeof sItem.actEnd0 === 'number') {
+                            sItem.rel.actEnd = sItem.actEnd0 + actualDy;
+                        }
+                        if (sItem.rel.t === 'Create') {
+                            const tn = findNode(sItem.rel.b);
+                            if (tn) tn.y = targetY - 17;
+                        }
+                        changed = true;
+                    }
+                });
+                // Create üzenet szinkronban tartása, ha csak a cél Lifeline-t mozgatták
                 diagram.edges.forEach(x => {
                     const r = AppState.project.rels[x.ref];
-                    if (r && r.t === 'Create' && r.b === n.ref) r.y = ny + 17;
+                    if (r && r.t === 'Create' && movedNodeRefs.has(r.b) && !dragState.seqRels.some(s => s.rel.id === r.id)) {
+                        const tn = findNode(r.b);
+                        if (tn) r.y = tn.y + 17;
+                    }
                 });
             }
-            canvasWrap.innerHTML = renderDiagramSvg();
+
+            if (changed) {
+                dragState.moved = true;
+                renderCanvas();
+            }
         }
     }
 };
@@ -443,6 +745,11 @@ document.onmousemove = ev => {
 function finishDrag() {
     if (panState) {
         panState = null;
+        return;
+    }
+    if (marqueeState) {
+        marqueeState = null;
+        AppState.onChange();
         return;
     }
     if (!dragState) return;

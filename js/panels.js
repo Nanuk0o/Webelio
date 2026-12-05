@@ -194,14 +194,14 @@ function renderExplorerTree() {
         html += '<b>Modellelemek</b>';
         for (const type in grouped) {
             html += `<div class="g">${LABELS[type]}</div>` +
-                    grouped[type].map(el => `<div class="it ${AppState.selectedId === el.id ? 'on' : ''}" data-id="${el.id}">${escapeHtml(displayName(el))}</div>`).join('');
+                    grouped[type].map(el => `<div class="it ${isSelectedId(el.id) ? 'on' : ''}" data-id="${el.id}">${escapeHtml(displayName(el))}</div>`).join('');
         }
 
         html += '<b>Kapcsolatok</b>' +
                 diagram.edges
                     .map(x => AppState.project.rels[x.ref])
                     .filter(Boolean)
-                    .map(rel => `<div class="it ${AppState.selectedId === rel.id ? 'on' : ''}" data-id="${rel.id}">${escapeHtml(displayName(AppState.project.els[rel.a]))} ${LABELS[rel.t]} ${escapeHtml(displayName(AppState.project.els[rel.b]))}</div>`)
+                    .map(rel => `<div class="it ${isSelectedId(rel.id) ? 'on' : ''}" data-id="${rel.id}">${escapeHtml(displayName(AppState.project.els[rel.a]))} ${LABELS[rel.t]} ${escapeHtml(displayName(AppState.project.els[rel.b]))}</div>`)
                     .join('');
     }
 
@@ -210,7 +210,7 @@ function renderExplorerTree() {
         html += `<details ${availableDrawerOpen ? 'open' : ''} ontoggle="availableDrawerOpen = this.open"><summary>${diagram ? 'Másik diagramról / rejtett' : 'Modellelemek'} (${offDiagram.length})</summary>` +
                 offDiagram.map(el => {
                     const canDrop = diagram && (DIAGRAM_RULES[diagram.type].nodes.includes(el.t) || (diagram.type === 'sequence' && el.t === 'Class'));
-                    return `<div class="it ${AppState.selectedId === el.id ? 'on' : ''}" ${canDrop ? 'draggable="true"' : ''} data-id="${el.id}" title="${canDrop ? 'Húzd a vászonra, vagy kattints a kijelöléshez' : 'Kattints a kijelöléshez'}">${escapeHtml(displayName(el))} <i>(${LABELS[el.t]})</i></div>`;
+                    return `<div class="it ${isSelectedId(el.id) ? 'on' : ''}" ${canDrop ? 'draggable="true"' : ''} data-id="${el.id}" title="${canDrop ? 'Húzd a vászonra, vagy kattints a kijelöléshez' : 'Kattints a kijelöléshez'}">${escapeHtml(displayName(el))} <i>(${LABELS[el.t]})</i></div>`;
                 }).join('') +
                 '</details>';
     }
@@ -237,7 +237,11 @@ $('ex').onclick = ev => {
         previewPos = null;
         saveProjectState();
     } else if (item.dataset.id) {
-        AppState.selectedId = item.dataset.id;
+        if (ev.shiftKey || ev.ctrlKey || ev.metaKey) {
+            toggleSelection(item.dataset.id);
+        } else {
+            setSelection([item.dataset.id], item.dataset.id);
+        }
     }
     refreshUI();
 };
@@ -264,6 +268,21 @@ function flushPendingPropEdit() {
 
 function renderPropertiesPanel() {
     const diagram = currentDiagram();
+    const selCount = AppState.selectedIds.length;
+
+    if (selCount > 1) {
+        const hasVisible = diagram && AppState.selectedIds.some(id =>
+            diagram.nodes.some(n => n.ref === id) || diagram.edges.some(x => x.ref === id)
+        );
+        $('pr').innerHTML =
+            `<b>Többszörös kijelölés (${selCount} elem)</b>` +
+            `<p style="color:var(--mu);font-size:12px;margin:6px 0">Húzd bármelyik kijelölt elemet az együtt mozgatáshoz. Shift/Ctrl+kattintással vagy keretezéssel módosíthatod a kijelölést.</p>` +
+            '<hr>' +
+            (hasVisible ? '<button data-prop-act="hide">Elrejtés a diagramról (Del)</button> ' : '') +
+            '<button data-prop-act="delete">Törlés a modellből (Shift+Del)</button>';
+        return;
+    }
+
     const el = AppState.project.els[AppState.selectedId];
     const rel = AppState.project.rels[AppState.selectedId];
     const isOnDiagram = diagram
@@ -324,11 +343,25 @@ function renderPropertiesPanel() {
         if (['Association', 'Aggregation', 'Composition'].includes(rel.t)) {
             html += inputField(rel, 'ma', 'Multiplicitás (forrás)') + inputField(rel, 'mb', 'Multiplicitás (cél)');
         }
+        if (diagram && diagram.type !== 'sequence' && rel.a !== rel.b) {
+            const sideOpts = (cur) => [
+                ['', 'Automatikus'],
+                ['T', 'Fent'],
+                ['B', 'Lent'],
+                ['L', 'Balra'],
+                ['R', 'Jobbra']
+            ].map(([val, txt]) => `<option value="${val}" ${(cur || '') === val ? 'selected' : ''}>${txt}</option>`).join('');
+            html += `<label>Kimeneti oldal<select data-o="${rel.id}" data-k="sa">${sideOpts(rel.sa)}</select></label>` +
+                    `<label>Bemeneti oldal<select data-o="${rel.id}" data-k="sb">${sideOpts(rel.sb)}</select></label>`;
+            if (rel.sa || rel.sb || rel.shift) {
+                html += '<button data-prop-act="resetRoute">Útvonal visszaállítása</button>';
+            }
+        }
     } else if (!diagram) {
         html = '<i>Nincs megnyitott diagram.<br><br>' +
                'Hozz létre egyet a bal oldali palettán vagy a modellböngészőben a <b>＋</b> gombbal.</i>';
     } else {
-        html = '<i>Jelölj ki egy elemet vagy kapcsolatot.<br><br>' +
+        html = '<i>Jelölj ki egy vagy több elemet (húzással keretezve vagy Shift/Ctrl+kattintással).<br><br>' +
                'Középső egérgomb: vászon mozgatása<br>' +
                'Egérgörgő: nagyítás / kicsinyítés<br>' +
                'Del: elrejtés a diagramról<br>' +
@@ -348,8 +381,17 @@ $('pr').onclick = ev => {
     const btn = ev.target.closest('[data-prop-act]');
     if (!btn) return;
     if (btn.dataset.propAct === 'rotate') rotateSelectedFork();
-    else if (btn.dataset.propAct === 'hide') hideSelectedFromDiagram();
-    else if (btn.dataset.propAct === 'delete' && confirm('Törlöd a teljes modellből (minden diagramról)?')) {
+    else if (btn.dataset.propAct === 'resetRoute') {
+        const rel = AppState.project.rels[AppState.selectedId];
+        if (rel) {
+            commit(() => {
+                delete rel.sa;
+                delete rel.sb;
+                delete rel.shift;
+            });
+        }
+    } else if (btn.dataset.propAct === 'hide') hideSelectedFromDiagram();
+    else if (btn.dataset.propAct === 'delete' && confirm('Törlöd a kijelölt elem(ek)et a teljes modellből (minden diagramról)?')) {
         deleteSelectedFromModel();
     }
 };
@@ -393,12 +435,13 @@ function refreshUI(forceFit = false) {
         lastRenderedDiagramId = AppState.currentDiagramId;
         AppState.activeTool = null;
         AppState.pendingSourceId = null;
-        AppState.selectedId = null;
+        clearSelection();
         previewPos = null;
         fitViewToDiagram();
     }
-    if (AppState.selectedId && !AppState.project.els[AppState.selectedId] && !AppState.project.rels[AppState.selectedId]) {
-        AppState.selectedId = null;
+    const validSelected = AppState.selectedIds.filter(id => AppState.project.els[id] || AppState.project.rels[id]);
+    if (validSelected.length !== AppState.selectedIds.length) {
+        setSelection(validSelected, AppState.selectedId);
     }
 
     canvasWrap.innerHTML = renderDiagramSvg();
@@ -417,5 +460,7 @@ function refreshUI(forceFit = false) {
                     : DIAGRAM_RULES[diagram.type].nodes.includes(AppState.activeTool)
                         ? 'Kattints a vászonra az elhelyezéshez'
                         : 'Kattints a forrás elemre')
-                : '';
+                : AppState.selectedIds.length > 1
+                    ? `${AppState.selectedIds.length} elem kijelölve`
+                    : '';
 }

@@ -11,10 +11,38 @@ const AppState = {
     future: [],             // redo verem
     activeTool: null,       // kiválasztott paletta-eszköz
     pendingSourceId: null,  // kapcsolatrajzolás első végpontja
-    selectedId: null,       // kijelölt modellelem vagy kapcsolat azonosítója
+    selectedId: null,       // elsődleges kijelölt modellelem vagy kapcsolat azonosítója
+    selectedIds: [],        // többszörös kijelölés azonosítói
     view: { x: 20, y: 20, z: 1 }, // nézet eltolása és nagyítása
     onChange: () => {}      // feliratkozó értesítése (Observer minta)
 };
+
+// Kijelölés kezelő segédfüggvények
+function setSelection(ids, primaryId = null) {
+    const unique = [...new Set((ids || []).filter(Boolean))];
+    AppState.selectedIds = unique;
+    if (primaryId && unique.includes(primaryId)) {
+        AppState.selectedId = primaryId;
+    } else {
+        AppState.selectedId = unique.length ? unique[unique.length - 1] : null;
+    }
+}
+
+function clearSelection() {
+    AppState.selectedIds = [];
+    AppState.selectedId = null;
+}
+
+function toggleSelection(id) {
+    if (!id) return;
+    if (AppState.selectedIds.includes(id)) {
+        setSelection(AppState.selectedIds.filter(x => x !== id));
+    } else {
+        setSelection([...AppState.selectedIds, id], id);
+    }
+}
+
+const isSelectedId = id => Boolean(id && AppState.selectedIds.includes(id));
 
 // Aktuális diagram és csomópont lekérdezése
 const currentDiagram = () => AppState.project?.ds.find(d => d.id === AppState.currentDiagramId) || null;
@@ -53,7 +81,7 @@ function loadSavedProjectState() {
             AppState.future = [];
             AppState.activeTool = null;
             AppState.pendingSourceId = null;
-            AppState.selectedId = null;
+            clearSelection();
             ensureValidDiagram();
             AppState.onChange(true);
             return true;
@@ -135,7 +163,7 @@ function initProject(name) {
     AppState.future = [];
     AppState.activeTool = null;
     AppState.pendingSourceId = null;
-    AppState.selectedId = null;
+    clearSelection();
     saveProjectState();
     AppState.onChange(true);
 }
@@ -162,7 +190,7 @@ function loadProjectFromJson(jsonText) {
     AppState.project = parsed;
     AppState.activeTool = null;
     AppState.pendingSourceId = null;
-    AppState.selectedId = null;
+    clearSelection();
     ensureValidDiagram();
     saveProjectState();
     AppState.onChange(true);
@@ -186,54 +214,60 @@ function removeCurrentDiagram() {
     });
 }
 
-// Elrejtés a diagramról (Del)
+// Kijelölt elemek elrejtése a diagramról (Del)
 function hideSelectedFromDiagram() {
-    const id = AppState.selectedId;
+    const ids = new Set(AppState.selectedIds.length ? AppState.selectedIds : (AppState.selectedId ? [AppState.selectedId] : []));
     const diagram = currentDiagram();
-    if (!id || !diagram) return;
+    if (!ids.size || !diagram) return;
     commit(() => {
-        const rel = AppState.project.rels[id];
-        if (diagram.type === 'sequence' && rel && rel.t === 'Create') {
-            const targetNode = findNode(rel.b);
-            if (targetNode) targetNode.y = 40;
-        }
-        diagram.nodes = diagram.nodes.filter(n => n.ref !== id);
+        ids.forEach(id => {
+            const rel = AppState.project.rels[id];
+            if (diagram.type === 'sequence' && rel && rel.t === 'Create') {
+                const targetNode = findNode(rel.b);
+                if (targetNode) targetNode.y = 40;
+            }
+        });
+        diagram.nodes = diagram.nodes.filter(n => !ids.has(n.ref));
         diagram.edges = diagram.edges.filter(x => {
             const r = AppState.project.rels[x.ref];
-            return x.ref !== id && r && findNode(r.a) && findNode(r.b);
+            return !ids.has(x.ref) && r && findNode(r.a) && findNode(r.b);
         });
+        clearSelection();
     });
 }
 
-// Végleges törlés a teljes modellből (Shift+Del)
+// Kijelölt elemek végleges törlése a teljes modellből (Shift+Del)
 function deleteSelectedFromModel() {
-    const id = AppState.selectedId;
-    if (!id || !(AppState.project.els[id] || AppState.project.rels[id])) return;
+    const ids = new Set(AppState.selectedIds.length ? AppState.selectedIds : (AppState.selectedId ? [AppState.selectedId] : []));
+    const validIds = [...ids].filter(id => AppState.project.els[id] || AppState.project.rels[id]);
+    if (!validIds.length) return;
     commit(() => {
-        if (AppState.project.els[id]) {
-            delete AppState.project.els[id];
-            for (const rel of Object.values(AppState.project.rels)) {
-                if (rel.a === id || rel.b === id) {
-                    delete AppState.project.rels[rel.id];
-                }
-            }
-        } else {
-            const rel = AppState.project.rels[id];
-            if (rel && rel.t === 'Create') {
-                AppState.project.ds.forEach(d => {
-                    if (d.type === 'sequence') {
-                        const targetNode = d.nodes.find(n => n.ref === rel.b);
-                        if (targetNode) targetNode.y = 40;
+        validIds.forEach(id => {
+            if (AppState.project.els[id]) {
+                delete AppState.project.els[id];
+                for (const rel of Object.values(AppState.project.rels)) {
+                    if (rel.a === id || rel.b === id) {
+                        delete AppState.project.rels[rel.id];
                     }
-                });
+                }
+            } else {
+                const rel = AppState.project.rels[id];
+                if (rel && rel.t === 'Create') {
+                    AppState.project.ds.forEach(d => {
+                        if (d.type === 'sequence') {
+                            const targetNode = d.nodes.find(n => n.ref === rel.b);
+                            if (targetNode) targetNode.y = 40;
+                        }
+                    });
+                }
+                delete AppState.project.rels[id];
             }
-            delete AppState.project.rels[id];
-        }
+        });
         AppState.project.ds.forEach(d => {
             d.nodes = d.nodes.filter(n => AppState.project.els[n.ref]);
             d.edges = d.edges.filter(x => AppState.project.rels[x.ref]);
         });
-        AppState.selectedId = null;
+        clearSelection();
     });
 }
 
@@ -270,7 +304,7 @@ function createElement(type, x, y, extra = {}) {
 
         diagram.nodes.push(node);
         syncEdges(AppState.project, diagram, r => r.a === id || r.b === id);
-        AppState.selectedId = id;
+        setSelection([id], id);
     });
 }
 
@@ -297,7 +331,7 @@ function placeExistingElement(elementId, x, y) {
             h: DEFAULT_SIZES[element.t][1]
         });
         syncEdges(AppState.project, diagram, r => r.a === elementId || r.b === elementId);
-        AppState.selectedId = elementId;
+        setSelection([elementId], elementId);
     });
 }
 
@@ -318,7 +352,7 @@ function createRelation(type, sourceId, targetId) {
         }
         AppState.project.rels[id] = rel;
         syncEdges(AppState.project, diagram, q => q.id === id);
-        AppState.selectedId = id;
+        setSelection([id], id);
     });
 }
 

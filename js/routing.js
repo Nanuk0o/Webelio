@@ -1,5 +1,5 @@
 /**
- * Akadálykerülő ortogonális élvezetés és egyenletes portkiosztás (A* útvonalkereső)
+ * Akadálykerülő ortogonális élvezetés és ki/bemeneti oldal-választás (A*)
  */
 
 function getSidePort(node, side, index, total) {
@@ -29,6 +29,17 @@ function getSidePort(node, side, index, total) {
     if (side === 'L') return [node.x, node.y + h * ratio];
     if (side === 'T') return [node.x + w * ratio, node.y];
     return [node.x + w * ratio, node.y + h];
+}
+
+// Kattintott/húzott pont alapján meghatározza a csomópont legközelebbi oldalát ('T', 'B', 'L', 'R')
+function getNearestNodeSide(node, px, py) {
+    const [w, h] = getNodeDimensions(node);
+    const nx = (px - (node.x + w / 2)) / Math.max(1, w / 2);
+    const ny = (py - (node.y + h / 2)) / Math.max(1, h / 2);
+    if (Math.abs(nx) >= Math.abs(ny)) {
+        return nx >= 0 ? 'R' : 'L';
+    }
+    return ny >= 0 ? 'B' : 'T';
 }
 
 function getPortStub(pt, side, dist = 24) {
@@ -110,9 +121,9 @@ function findObstacleFreePath(start, end, obstacles, usedSegments, laneOffset = 
     const midX = (start[0] + end[0]) / 2 + laneOffset;
     const midY = (start[1] + end[1]) / 2 + laneOffset;
     xsSet.add(midX);
-    ysSet.add(midY);
     xsSet.add(midX - 24);
     xsSet.add(midX + 24);
+    ysSet.add(midY);
     ysSet.add(midY - 24);
     ysSet.add(midY + 24);
 
@@ -233,8 +244,8 @@ function computeOrthogonalRoutes(diagram) {
             ? [dx > 0 ? 'L' : 'R', dy > 0 ? 'T' : 'B', dy > 0 ? 'B' : 'T', dx > 0 ? 'R' : 'L']
             : [dy > 0 ? 'T' : 'B', dx > 0 ? 'L' : 'R', dx > 0 ? 'R' : 'L', dy > 0 ? 'B' : 'T'];
 
-        const sideA = getDiamondSlot(a, prefA, 'out');
-        const sideB = getDiamondSlot(b, prefB, 'in');
+        const sideA = (rel.sa && allSides.includes(rel.sa)) ? rel.sa : getDiamondSlot(a, prefA, 'out');
+        const sideB = (rel.sb && allSides.includes(rel.sb)) ? rel.sb : getDiamondSlot(b, prefB, 'in');
 
         const pairKey = [a.id, b.id].sort().join(':');
         const pairList = (nodePairs[pairKey] = nodePairs[pairKey] || []);

@@ -71,7 +71,7 @@ const NODE_RENDERERS = {
     },
 
     Activation: ({ node, x, y, w, h, cx }) => {
-        const isSel = AppState.selectedId === node.ref;
+        const isSel = isSelectedId(node.ref);
         return `<rect x="${x}" y="${y}" width="${w}" height="${h}" ${SHAPE_ATTR}/>` +
                `<rect class="no-sel" data-node-act-rz="${node.id}" x="${cx - 7}" y="${y + h - 5}" width="14" height="8" fill="var(--ac)" opacity="${isSel ? '0.9' : '0.35'}" rx="2" style="cursor:ns-resize"/>`;
     },
@@ -157,8 +157,8 @@ function renderNode(node, diagram) {
         `<rect x="${x}" y="${y}" width="${rw}" height="${rh}" ${SHAPE_ATTR}/>` + svgText(cx, cy + 4, e.n)
     );
     const inner = renderer(ctx);
-    const isSelected = AppState.selectedId === el.id;
-    const resizeHandle = isSelected && RESIZABLE_TYPES.has(el.t)
+    const isSelected = isSelectedId(el.id);
+    const resizeHandle = isSelected && AppState.selectedIds.length === 1 && RESIZABLE_TYPES.has(el.t)
         ? `<rect data-rz="${node.id}" x="${node.x + w - 12}" y="${node.y + h - 12}" width="12" height="12" ${SHAPE_ATTR} style="cursor:nwse-resize"/>`
         : '';
 
@@ -194,6 +194,17 @@ function renderPlacementPreview(diagram) {
            '</g>';
 }
 
+// Kijelölő téglalap (marquee) kirajzolása
+function renderMarqueeBox() {
+    if (typeof marqueeState === 'undefined' || !marqueeState) return '';
+    const x = Math.min(marqueeState.x0, marqueeState.x1);
+    const y = Math.min(marqueeState.y0, marqueeState.y1);
+    const w = Math.abs(marqueeState.x1 - marqueeState.x0);
+    const h = Math.abs(marqueeState.y1 - marqueeState.y0);
+    if (w < 2 && h < 2) return '';
+    return `<rect x="${x}" y="${y}" width="${w}" height="${h}" fill="var(--ac)" fill-opacity="0.1" stroke="var(--ac)" stroke-width="1.2" stroke-dasharray="4 3" pointer-events="none"/>`;
+}
+
 // Adatfolyam végpont-pin (kis négyzet benne iránynyíllal) kirajzolása
 function renderPinBox(pt, dirVec) {
     const size = 12;
@@ -206,7 +217,7 @@ function renderPinBox(pt, dirVec) {
 }
 
 // Kapcsolat (él) SVG felépítése
-function renderEdge(edgeRef, diagram, routedPaths, seqState) {
+function renderEdge(edgeRef, diagram, routedPaths, seqState, isExport = false) {
     const rel = AppState.project.rels[edgeRef.ref];
     const sourceNode = rel && findNode(rel.a);
     const targetNode = rel && findNode(rel.b);
@@ -329,11 +340,23 @@ function renderEdge(edgeRef, diagram, routedPaths, seqState) {
     }
 
     const pathD = 'M' + pts.map(p => p.join(',')).join('L');
-    const isSelected = AppState.selectedId === rel.id;
+    const isSelected = isSelectedId(rel.id);
+
+    // Végpontfogantyúk (ki/bemeneti oldal áthúzásához) csak 1 kijelölt nem-szekvencia él esetén
+    let endHandles = '';
+    if (!isExport && isSelected && AppState.selectedIds.length === 1 && diagram.type !== 'sequence' && sourceNode !== targetNode && pts.length >= 2) {
+        const pStart = pts[0];
+        const pEnd = pts[pts.length - 1];
+        endHandles =
+            `<circle class="no-sel" data-ep="start" cx="${pStart[0]}" cy="${pStart[1]}" r="5" fill="var(--nd)" stroke="var(--ac)" stroke-width="1.8" style="cursor:pointer"/>` +
+            `<circle class="no-sel" data-ep="end" cx="${pEnd[0]}" cy="${pEnd[1]}" r="5" fill="var(--ac)" stroke="var(--pn)" stroke-width="1.5" style="cursor:pointer"/>`;
+    }
+
     return `<g class="ed${isSelected ? ' sel' : ''}" data-e="${rel.id}">` +
            `<path d="${pathD}" ${LINE_ATTR} ${style.dashed ? 'stroke-dasharray="6 4"' : ''} ${style.end ? `marker-end="url(#${style.end})"` : ''} ${style.start ? `marker-start="url(#${style.start})"` : ''}/>` +
-           `<path d="${pathD}" fill="none" stroke="transparent" stroke-width="12"/>` +
+           `<path d="${pathD}" fill="none" stroke="transparent" stroke-width="12" style="cursor:grab"/>` +
            pinDecorations +
+           endHandles +
            (labelText ? renderLabel('l', [labelX, labelY], labelText) : '') +
            multStart + multEnd + '</g>';
 }
@@ -384,8 +407,8 @@ function renderDiagramSvg(isExport = false) {
     };
     const body = [...diagram.nodes].sort((a, b) => zOrder(a) - zOrder(b)).map(n => renderNode(n, diagram)).join('') +
                  (seqState ? renderActivationBars(seqState, isExport) : '') +
-                 diagram.edges.map(e => renderEdge(e, diagram, routed, seqState)).join('') +
-                 (isExport ? '' : renderPlacementPreview(diagram));
+                 diagram.edges.map(e => renderEdge(e, diagram, routed, seqState, isExport)).join('') +
+                 (isExport ? '' : renderPlacementPreview(diagram) + renderMarqueeBox());
 
     if (isExport) {
         return `<svg ${svgHead} width="${box.w}" height="${box.h}" viewBox="${box.x} ${box.y} ${box.w} ${box.h}">${buildDefs(false)}<rect x="${box.x}" y="${box.y}" width="${box.w}" height="${box.h}" fill="var(--bg)"/>${body}</svg>`;
